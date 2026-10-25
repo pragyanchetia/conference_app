@@ -8,29 +8,79 @@ generator client {
 }
 
 model User {
-  id       String  @id @default(cuid())
-  userId   String? @unique
-  name     String?
-  username String? @unique
-  email    String? @unique
-  password String?
-  image    String?
+  id            String    @id @default(cuid())
+  name          String?
+  email         String    @unique
+  emailVerified DateTime?
+  password      String?
+  image         String?   @db.Text
 
-  room    Room[] 
+  accounts     Account[]
+  room         Room[]
+  ownedRooms   Room[]    @relation("RoomAdmin")
+  createdMeetings Meeting[] @relation("MeetingCreator")
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 }
 
-model Room {
-  id         String  @id @default(uuid())
-  name       String? @unique 
-  admin String?
-  description   String? @db.Text
-  inviteCode String? @unique
-  
+model Account {
+  id                String   @id @default(cuid())
+  userId            String
+  type              String
+  provider          String
+  providerAccountId String
+  refresh_token     String?  @db.Text
+  access_token      String?  @db.Text
+  expires_at        Int?
+  token_type        String?
+  scope             String?
+  id_token          String?  @db.Text
+  session_state     String?
 
-  user User[] 
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
-}  
+
+  @@unique([provider, providerAccountId])
+  @@index([userId])
+}
+
+model Room {
+  id          String  @id @default(uuid())
+  name        String
+  admin       String?
+  adminUser   User?   @relation("RoomAdmin", fields: [admin], references: [id], onDelete: SetNull)
+  description String? @db.Text
+  inviteCode  String  @unique @default(uuid())
+
+  user     User[]
+  meetings Meeting[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([admin])
+}
+
+model Meeting {
+  id           String    @id @default(uuid())
+  streamCallId String    @unique
+  roomId       String
+  createdById  String?
+  title        String
+  description  String?   @db.Text
+  startsAt     DateTime
+  endedAt      DateTime?
+  isPersonal   Boolean   @default(false)
+
+  room      Room  @relation(fields: [roomId], references: [id], onDelete: Cascade)
+  createdBy User? @relation("MeetingCreator", fields: [createdById], references: [id], onDelete: SetNull)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([roomId, startsAt])
+  @@index([createdById])
+}
