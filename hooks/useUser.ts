@@ -1,27 +1,25 @@
-'use client';
+"use client";
 
-import { useEffect, useState } from 'react';
-import { userType } from '@/components/data-for-lists/data-list';
-import { currentProfile } from '@/lib/current-profile';
+import { useSession } from "next-auth/react";
+import { userType } from "@/components/data-for-lists/data-list";
 
 const useUser = () => {
-  const [user, setUser] = useState<userType>();
+  const { data: session, status } = useSession();
 
-  useEffect(() => {
-    let cancelled = false;
-    const getUser = async () => {
-      try {
-        const profile = await currentProfile();
-        if (!cancelled && profile) setUser(profile as userType);
-      } catch (error) {
-        console.error("Can't get user:", error);
+  const sessionUser = session?.user as
+    | { id?: string; name?: string | null; email?: string | null; image?: string | null }
+    | undefined;
+
+  const user: userType | undefined = sessionUser?.id
+    ? {
+        id: sessionUser.id,
+        name: sessionUser.name ?? null,
+        email: sessionUser.email ?? "",
+        image: sessionUser.image ?? null,
       }
-    };
-    void getUser();
-    return () => { cancelled = true; };
-  }, []);
+    : undefined;
 
-  return { user };
+  return { user, isLoading: status === "loading" };
 };
 
 export default useUser;

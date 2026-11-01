@@ -1,12 +1,12 @@
-import SignUpForm from '@/components/forms/sign-up-form'
-import React from 'react'
+import { Suspense } from "react";
+import SignUpForm from "@/components/forms/sign-up-form";
 
-const page = () => {
+const Page = () => {
   return (
-    <div>
+    <Suspense fallback={<div className="flex min-h-[calc(100vh-5rem)] items-center justify-center text-white">Loading...</div>}>
       <SignUpForm showGoogle={Boolean(process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET)} />
-    </div>
-  )
-}
+    </Suspense>
+  );
+};
 
-export default page
+export default Page;
