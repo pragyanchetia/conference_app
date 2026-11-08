@@ -1,12 +1,14 @@
-'use client';
+"use client";
 
-import { Call, CallRecording, useStreamVideoClient } from "@stream-io/video-react-sdk";
+import { CallRecording, useStreamVideoClient } from "@stream-io/video-react-sdk";
 import { useEffect, useState } from "react";
 import { useParams } from "next/navigation";
+import axios from "axios";
 import useUser from "./useUser";
+import { meetingRecordType } from "@/components/data-for-lists/data-list";
 
-export const useGetCalls = () => {
-  const [calls, setCalls] = useState<Call[]>([]);
+export const useGetCalls = (mode: "ended" | "upcoming" | "recordings") => {
+  const [meetings, setMeetings] = useState<meetingRecordType[]>([]);
   const [callRecordings, setCallRecordings] = useState<CallRecording[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const client = useStreamVideoClient();
@@ -16,43 +18,55 @@ export const useGetCalls = () => {
 
   useEffect(() => {
     let cancelled = false;
+
     const loadCalls = async () => {
-      if (!client || !user?.id) {
+      if (!user?.id || !roomId) {
         setIsLoading(!user?.id);
         return;
       }
+      // For recordings mode we also need the Stream client ready
+      if (mode === "recordings" && !client) {
+        setIsLoading(true);
+        return;
+      }
+
       setIsLoading(true);
       try {
-        const result = await client.queryCalls({
-          sort: [{ field: 'starts_at', direction: -1 }],
-          filter_conditions: {
-            starts_at: { $exists: true },
-            $or: [
-              { created_by_user_id: user.id },
-              { members: { $in: [user.id] } },
-            ],
-          },
+        const res = await axios.get<{ meetings: meetingRecordType[] }>("/api/meeting", {
+          params: { roomId },
         });
         if (cancelled) return;
-        const roomCalls = result.calls.filter((call) => {
-          const custom = call.state.custom as { roomId?: string } | undefined;
-          return custom?.roomId === roomId;
-        });
-        setCalls(roomCalls);
+        const roomMeetings = res.data.meetings || [];
+        setMeetings(roomMeetings);
 
-        const recordingResults = await Promise.all(roomCalls.map(async (call) => {
-          try {
-            const response = await call.queryRecordings();
-            return response.recordings || [];
-          } catch {
-            return [];
+        // ONLY query Stream recordings when viewing the Recordings tab, with bounded concurrency (chunks of 4)
+        if (mode === "recordings" && client && roomMeetings.length > 0) {
+          const candidates = roomMeetings.slice(0, 20);
+          const allRecordings: CallRecording[] = [];
+          const chunkSize = 4;
+
+          for (let i = 0; i < candidates.length; i += chunkSize) {
+            if (cancelled) return;
+            const chunk = candidates.slice(i, i + chunkSize);
+            const results = await Promise.all(
+              chunk.map(async (m) => {
+                try {
+                  const call = client.call("default", m.streamCallId);
+                  const recResponse = await call.queryRecordings();
+                  return recResponse.recordings || [];
+                } catch {
+                  return [];
+                }
+              })
+            );
+            allRecordings.push(...results.flat());
           }
-        }));
-        if (!cancelled) setCallRecordings(recordingResults.flat());
+          if (!cancelled) setCallRecordings(allRecordings);
+        }
       } catch (error) {
         console.error("Could not load calls:", error);
         if (!cancelled) {
-          setCalls([]);
+          setMeetings([]);
           setCallRecordings([]);
         }
       } finally {
@@ -60,18 +74,23 @@ export const useGetCalls = () => {
       }
     };
 
-    loadCalls();
-    return () => { cancelled = true; };
-  }, [client, user?.id, roomId]);
+    void loadCalls();
+    return () => {
+      cancelled = true;
+    };
+  }, [client, user?.id, roomId, mode]);
 
   const now = Date.now();
-  const getStartTime = (call: Call) => {
-    const startsAt = call.state.startsAt;
-    if (!startsAt) return undefined;
-    return startsAt instanceof Date ? startsAt.getTime() : new Date(startsAt).getTime();
-  };
-  const endedCalls = calls.filter((call) => Boolean(call.state.endedAt) || Boolean(getStartTime(call) && getStartTime(call)! < now));
-  const upcomingCalls = calls.filter((call) => Boolean(getStartTime(call) && getStartTime(call)! >= now && !call.state.endedAt));
+  const endedCalls = meetings.filter((m) => {
+    const startMs = new Date(m.startsAt).getTime();
+    return Boolean(m.endedAt) || startMs < now;
+  });
+  const upcomingCalls = meetings
+    .filter((m) => {
+      const startMs = new Date(m.startsAt).getTime();
+      return !m.endedAt && startMs >= now;
+    })
+    .sort((a, b) => new Date(a.startsAt).getTime() - new Date(b.startsAt).getTime());
 
   return { endedCalls, upcomingCalls, callRecordings, isLoading };
 };
