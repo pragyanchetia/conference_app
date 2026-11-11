@@ -43,6 +43,9 @@ const config = {
           1: '#F9A90E',
         },
       },
+      backgroundImage: {
+        hero: "url('/images/hero-background.png')",
+      },
       keyframes: {
         "accordion-down": {
           from: { height: "0" },
