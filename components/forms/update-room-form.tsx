@@ -1,153 +1,126 @@
-'use client'
+"use client";
 
 import * as z from "zod";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useForm } from "react-hook-form";
 import axios from "axios";
 import { useRouter } from "next/navigation";
-
 import {
-    Form,
-    FormControl,
-    FormField,
-    FormItem,
-    FormLabel,
-    FormMessage
-  } from '@/components/ui/form';
-
+  Form,
+  FormControl,
+  FormField,
+  FormItem,
+  FormLabel,
+  FormMessage,
+} from "@/components/ui/form";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
-import { toast } from "../ui/use-toast"; 
-import { currentRoom } from "@/lib/current-room";
+import { toast } from "../ui/use-toast";
 import { roomType } from "../data-for-lists/data-list";
-import useUser from "@/hooks/useUser";
-import { useEffect, useState } from "react";
- 
-//z resolver setup:
-    const formSchema = z.object({ 
-        Name: z.string().min(1, {
-        message: "Name is required!"
-        }),
-        Description: z.string().min(1, {
-        message: "Description is required!"
-        }),
-    });
 
+const formSchema = z.object({
+  name: z
+    .string()
+    .trim()
+    .min(1, { message: "Name is required!" })
+    .max(80, { message: "Name must be under 80 characters." }),
+  description: z
+    .string()
+    .trim()
+    .min(1, { message: "Description is required!" })
+    .max(500, { message: "Description must be under 500 characters." }),
+});
 
-const UpdateRoomForm = ({id}: {id: string}) => {
+const UpdateRoomForm = ({
+  room,
+  onSuccess,
+}: {
+  room: roomType;
+  onSuccess?: () => void;
+}) => {
+  const router = useRouter();
 
-    const router = useRouter();
-    const {user} = useUser();
-    const [room, setRoom] = useState<roomType | null>(null);
+  const form = useForm<z.infer<typeof formSchema>>({
+    resolver: zodResolver(formSchema),
+    defaultValues: {
+      name: room.name || "",
+      description: room.description || "",
+    },
+  });
 
-    useEffect(() => {
-        const fetchRoom = async () => {
-            const roomData = await currentRoom(id);
-            setRoom(roomData as roomType | null);
-        };
+  const isLoading = form.formState.isSubmitting;
 
-        fetchRoom();
-    }, [id]);
-
-
-    //create form and adds resolver and default input values:
-    const form = useForm<z.infer<typeof formSchema>>({
-        resolver: zodResolver(formSchema),
-        defaultValues: { 
-          Name: '',
-          Description: ''
-        }
-    });
-
-    useEffect(() => {
-        if (room) {
-          form.reset({
-            Name: room.name?.toString() || '',
-            Description: room.description?.toString() || ''
-          });
-        }
-      }, [room, form]);
-
-    const isLoading = form.formState.isSubmitting;
-
-    const onSubmit = async (values: z.infer<typeof formSchema>) => {
-        
-        try {
-            if(user?.id !== room?.admin) {
-                return;
-            };
-
-            const payload = {
-                id: room?.id,
-                Name: values.Name,
-                Description: values.Description
-            }
-            await axios.put('/api/room?update=update-details', payload);
-            toast({ description: "Room details updated." });
-            router.refresh();
-            window.location.reload();
-        } catch (error: any) {
-            toast({ description: error?.response?.data?.message || "Could not update the room." });
-        }
-    };
+  const onSubmit = async (values: z.infer<typeof formSchema>) => {
+    try {
+      await axios.put("/api/room?update=update-details", {
+        id: room.id,
+        name: values.name,
+        description: values.description,
+      });
+      toast({ description: "Room details updated." });
+      router.refresh();
+      onSuccess?.();
+    } catch (error: any) {
+      toast({ description: error?.response?.data?.message || "Could not update the room." });
+    }
+  };
 
   return (
-    <div className="grid grid-cols-[2fr_1fr] h-full bg-dark-3 rounded-xl">
-        
-        <Form {...form}>
-           <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-8 px-4 py-4">
-                <div> 
-                    <div className="text-xl font-bold pb-5">Edit Name and Description</div>
-                    <FormField
-                        control= {form.control}
-                        name= "Name"
-                        render= {({ field }) => (
-                            <FormItem>
-                                <FormLabel className="uppercase text-xs font-bold text-white dark:text-secondary/70">
-                                    Room Name
-                                </FormLabel>
-                                <FormControl>
-                                    <Input 
-                                        disabled={isLoading}
-                                        className="bg-zinc-500/50 border-0 focus-visible:ring-0 text-black focus-visible:ring-offset-0 w-fit"
-                                        placeholder="Edit server name"
-                                        {...field}
-                                    />
-                                </FormControl>
-                                <FormMessage />
-                            </FormItem>
-                    )}/>
-                    <FormField
-                        control= {form.control}
-                        name= "Description"
-                        render= {({ field }) => (
-                            <FormItem>
-                                <FormLabel className="uppercase text-xs font-bold text-white dark:text-secondary/70">
-                                    Room Description
-                                </FormLabel>
-                                <FormControl>
-                                    <Input 
-                                        disabled={isLoading}
-                                        className="bg-zinc-500/50 border-0 focus-visible:ring-0 text-black focus-visible:ring-offset-0 w-fit"
-                                        placeholder="Edit server name"
-                                        {...field}
-                                    />
-                                </FormControl>
-                                <FormMessage />
-                            </FormItem>
-                    )}/>
-                </div> 
+    <Form {...form}>
+      <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-4 pt-2">
+        <FormField
+          control={form.control}
+          name="name"
+          render={({ field }) => (
+            <FormItem>
+              <FormLabel className="text-xs font-bold uppercase text-slate-300">
+                Room Name
+              </FormLabel>
+              <FormControl>
+                <Input
+                  disabled={isLoading}
+                  className="border-white/10 bg-dark-3 text-white focus-visible:ring-1 focus-visible:ring-sky-400"
+                  placeholder="Edit room name"
+                  {...field}
+                />
+              </FormControl>
+              <FormMessage />
+            </FormItem>
+          )}
+        />
+        <FormField
+          control={form.control}
+          name="description"
+          render={({ field }) => (
+            <FormItem>
+              <FormLabel className="text-xs font-bold uppercase text-slate-300">
+                Room Description
+              </FormLabel>
+              <FormControl>
+                <Input
+                  disabled={isLoading}
+                  className="border-white/10 bg-dark-3 text-white focus-visible:ring-1 focus-visible:ring-sky-400"
+                  placeholder="Edit room description"
+                  {...field}
+                />
+              </FormControl>
+              <FormMessage />
+            </FormItem>
+          )}
+        />
 
-                <div>
-                    <Button className="bg-dark-1 text-white hover:bg-dark-4" disabled={isLoading}>
-                        Save
-                    </Button>
-                </div>
-                
-           </form> 
-        </Form>                  
-    </div>
-  )
-}
+        <div className="flex justify-end pt-2">
+          <Button
+            type="submit"
+            className="bg-sky-400 font-semibold text-slate-950 hover:bg-sky-500"
+            disabled={isLoading}
+          >
+            {isLoading ? "Saving..." : "Save Changes"}
+          </Button>
+        </div>
+      </form>
+    </Form>
+  );
+};
 
 export default UpdateRoomForm;

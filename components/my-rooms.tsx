@@ -1,12 +1,12 @@
-'use client'
+"use client";
 
-import { useEffect, useState } from 'react'
-import axios from 'axios';
-import { useRouter } from 'next/navigation';
-
+import { useEffect, useMemo, useState } from "react";
+import axios from "axios";
+import { useRouter } from "next/navigation";
 import {
   DropdownMenu,
-  DropdownMenuContent, 
+  DropdownMenuContent,
+  DropdownMenuItem,
   DropdownMenuLabel,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
@@ -15,150 +15,250 @@ import {
   Dialog,
   DialogContent,
   DialogDescription,
+  DialogFooter,
   DialogHeader,
   DialogTitle,
-  DialogTrigger,
 } from "@/components/ui/dialog";
+import { roomType } from "@/components/data-for-lists/data-list";
+import { Button } from "./ui/button";
+import { Input } from "./ui/input";
+import { Copy, LogOut, Pencil, Search, Settings, Trash2, Users } from "lucide-react";
+import UpdateRoomForm from "./forms/update-room-form";
+import { toast } from "./ui/use-toast";
 
-
-import { roomType, userType } from "@/components/data-for-lists/data-list"
-import Loader from './Loader'
-import { Button } from './ui/button';
-import { currentProfile } from '@/lib/current-profile'; 
-import useUser from '@/hooks/useUser';
-import { Pencil, Search, Settings, Trash2 } from 'lucide-react';
-import { currentRoom } from '@/lib/current-room';
-import UpdateRoomForm from './forms/update-room-form';
-
-const MyRooms = () => { 
-
-  const {user} = useUser();
-  const [isLoading, setLoading] = useState(true);
-  const [getRoom, setGetRoom] = useState<roomType[]>([]);
-
+const MyRooms = ({
+  initialRooms,
+  currentUserId,
+}: {
+  initialRooms: roomType[];
+  currentUserId: string;
+}) => {
   const router = useRouter();
-  
+  const [rooms, setRooms] = useState<roomType[]>(initialRooms);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [editingRoom, setEditingRoom] = useState<roomType | null>(null);
+  const [deletingRoom, setDeletingRoom] = useState<roomType | null>(null);
+  const [isDeleting, setIsDeleting] = useState(false);
 
   useEffect(() => {
-    const handleGetRoom = async () => {
-      try {
-        await axios.get('/api/room')
-                    .then((res) => 
-                      {
-                        setGetRoom(res.data)
-                        setLoading(false)
-                    }
-                  ); 
-      } catch (error) {
-        console.error("Could not load rooms:", error);
-      } finally {
-        setLoading(false);
-      }
-    }
+    setRooms(initialRooms);
+  }, [initialRooms]);
 
-    handleGetRoom();
-    
-  }, []);
+  const filteredRooms = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return rooms;
+    return rooms.filter(
+      (r) =>
+        r.name.toLowerCase().includes(q) ||
+        (r.description && r.description.toLowerCase().includes(q))
+    );
+  }, [rooms, searchQuery]);
 
-  const handleDelete = async(id: string) => {
+  const handleDelete = async (roomId: string) => {
+    setIsDeleting(true);
     try {
-      const roomId: string= id as string; 
-      const room = await currentRoom(roomId);
-      if (!room || user?.id !== room.admin) return;
-      
-      await axios.delete("/api/room", {data: {id}}); 
-      window.location.reload();
-
-    } catch (error) {
-      console.log(error);
+      await axios.delete("/api/room", { params: { id: roomId } });
+      setRooms((prev) => prev.filter((r) => r.id !== roomId));
+      setDeletingRoom(null);
+      toast({ description: "Room deleted." });
+      router.refresh();
+    } catch (error: any) {
+      toast({ description: error?.response?.data?.message || "Could not delete the room." });
+    } finally {
+      setIsDeleting(false);
     }
   };
- 
-  const handleRouteToRoom = async (roomId: string) => {
+
+  const handleLeaveRoom = async (roomId: string) => {
     try {
-      const profile = await currentProfile();
-      if (profile) router.push(`/room/${roomId}`);
-    } catch (error) {
-      console.error("Could not open room:", error);
+      await axios.delete("/api/member", { params: { id: roomId, userId: currentUserId } });
+      setRooms((prev) => prev.filter((r) => r.id !== roomId));
+      toast({ description: "You left the room." });
+      router.refresh();
+    } catch (error: any) {
+      toast({ description: error?.response?.data?.message || "Could not leave the room." });
     }
-  }
+  };
 
   return (
-    <div className='bg-dark-3 grid grid-row-[1fr_5fr]'>
-      <div className='bg-dark-2 font-semibold rounded-xl m-4 p-2 grid grid-cols-[1fr_.1fr]'>
-        <div><h1 className='uppercase pl-5'>My rooms</h1></div>
-        <div><Search /></div>
+    <div className="flex h-full flex-col rounded-xl border border-white/5 bg-dark-1 p-5">
+      <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <h2 className="text-lg font-bold uppercase tracking-wide text-white">
+          My Rooms ({rooms.length})
+        </h2>
+        <div className="relative w-full sm:w-64">
+          <Search
+            size={16}
+            className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"
+          />
+          <Input
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder="Search rooms..."
+            className="h-9 border-white/10 bg-dark-3 pl-9 text-sm text-white placeholder:text-slate-400 focus-visible:ring-1 focus-visible:ring-sky-400"
+          />
+        </div>
       </div>
 
-      <div className='bg-dark-2 flex flex-col rounded-xl mx-4 mb-4 overflow-auto h-[40vh]'>
-        { isLoading ? <Loader /> :
-          (getRoom.length !== 0) ?
-          getRoom.map((getRoom: roomType) => (
-            <div key={getRoom.id} className='grid lg:grid-cols-[1fr_.1fr] grid-cols-[.8fr_.1fr]'>
-            <Button className='bg-dark-1 grid grid-cols-[1fr_2fr_1fr] p-2 m-2 rounded-xl hover:bg-gray-500 min-w-[70%]' onClick={() => handleRouteToRoom(getRoom.id)}>
-                <div className='flex justify-start px-2'>
-                  <h1>{getRoom?.name}</h1>
-                </div>
-                <div className='lg:flex justify-start hidden'>
-                  <h1>{getRoom?.inviteCode}</h1>
-                </div>
-                <div className='flex justify-center pl-9 gap-2'> 
-                  {(getRoom.admin === user?.id) ? (
-                    <h1>Admin</h1>
-                  ):
-                    <h1>Member</h1>
-                  }
-                </div>
-            </Button>
-            <div className='flex flex-center'>
-            {(getRoom.admin === user?.id) ?
-              <DropdownMenu>
-                <DropdownMenuTrigger className='focus:outline-none hover:text-blue-400'><Settings /></DropdownMenuTrigger>
-                <DropdownMenuContent className='bg-dark-1 text-white text-2xl'>
-                  <DropdownMenuLabel>Room Settings</DropdownMenuLabel>
-                  <DropdownMenuSeparator />
-                  <div className='flex flex-col items-start justify-center'>
-                    <Dialog>
-                      <DialogTrigger asChild>
-                        <Button className='hover:bg-dark-4 grid grid-cols-[.3fr_1fr] w-[20vw] rounded-md gap-2 text-[1.1rem]'><Trash2 /><p>Delete</p></Button>
-                      </DialogTrigger>
-                      <DialogContent className='text-white bg-transparent border-lg rounded-lg'>
-                          <DialogHeader>
-                          <DialogTitle>Are you sure?</DialogTitle>
-                          <DialogDescription>
-                            <Button className='mt-4 items-center font-semibold border-[2px] bg-red-600 hover:bg-red-700' onClick={()=>handleDelete(getRoom.id)}>Yes, Delete this room</Button>
-                          </DialogDescription>
-                          </DialogHeader>
-                      </DialogContent>
-                    </Dialog>
-                    <Dialog>
-                      <DialogTrigger asChild>
-                        <Button className='hover:bg-dark-4 grid grid-cols-[.3fr_1fr] w-[20vw] rounded-md gap-2 text-[1.1rem]'><Pencil /><p>Edit</p></Button>
-                      </DialogTrigger>
-                      <DialogContent className='text-white'>
-                          <DialogHeader>
-                          <DialogTitle></DialogTitle>
-                          <DialogDescription>
-                            <UpdateRoomForm id={`${getRoom.id}`} />
-                          </DialogDescription>
-                          </DialogHeader>
-                      </DialogContent>
-                    </Dialog>
+      <div className="flex max-h-[52vh] flex-1 flex-col gap-2.5 overflow-y-auto pr-1">
+        {filteredRooms.length > 0 ? (
+          filteredRooms.map((room) => {
+            const isAdmin = room.admin === currentUserId;
+            return (
+              <div
+                key={room.id}
+                className="flex items-center justify-between gap-3 rounded-xl border border-white/5 bg-dark-2 p-3.5 transition hover:border-sky-400/30 hover:bg-dark-3"
+              >
+                <button
+                  type="button"
+                  onClick={() => router.push(`/room/${room.id}`)}
+                  className="flex min-w-0 flex-1 flex-col items-start text-left"
+                >
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="truncate text-base font-bold text-white">{room.name}</span>
+                    <span
+                      className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
+                        isAdmin
+                          ? "bg-sky-400/20 text-sky-300"
+                          : "bg-slate-700/60 text-slate-300"
+                      }`}
+                    >
+                      {isAdmin ? "Admin" : "Member"}
+                    </span>
+                    {typeof room.memberCount === "number" && (
+                      <span className="inline-flex items-center gap-1 text-xs text-slate-400">
+                        <Users size={12} /> {room.memberCount}
+                      </span>
+                    )}
                   </div>
-                </DropdownMenuContent>
-              </DropdownMenu>
-              :
-              <></>
-            }                
-          </div>
-          </div>
-          )) : 
-          <div>You are not a member of any room</div>
-        }
-        
-      </div>
-    </div>
-  )
-}
+                  {room.description && (
+                    <span className="mt-1 line-clamp-1 text-xs text-slate-400">
+                      {room.description}
+                    </span>
+                  )}
+                </button>
 
-export default MyRooms
+                <div className="flex items-center gap-1.5">
+                  {isAdmin && room.inviteCode && (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      title="Copy admin invite code"
+                      onClick={() => {
+                        void navigator.clipboard.writeText(room.inviteCode!);
+                        toast({ description: "Invite code copied." });
+                      }}
+                      className="h-8 px-2 text-xs text-emerald-300 hover:bg-dark-4 hover:text-emerald-200"
+                    >
+                      <Copy size={14} className="mr-1" /> Invite
+                    </Button>
+                  )}
+
+                  <DropdownMenu>
+                    <DropdownMenuTrigger
+                      aria-label={`Options for ${room.name}`}
+                      className="rounded-lg p-2 text-slate-300 hover:bg-dark-4 hover:text-white focus:outline-none"
+                    >
+                      <Settings size={18} />
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent className="border-white/10 bg-dark-1 text-white">
+                      <DropdownMenuLabel>Room Actions</DropdownMenuLabel>
+                      <DropdownMenuSeparator className="bg-white/10" />
+                      {isAdmin ? (
+                        <>
+                          <DropdownMenuItem
+                            onClick={() => setEditingRoom(room)}
+                            className="cursor-pointer focus:bg-dark-4 focus:text-white"
+                          >
+                            <Pencil size={15} className="mr-2" /> Edit details
+                          </DropdownMenuItem>
+                          <DropdownMenuItem
+                            onClick={() => setDeletingRoom(room)}
+                            className="cursor-pointer text-red-300 focus:bg-dark-4 focus:text-red-300"
+                          >
+                            <Trash2 size={15} className="mr-2" /> Delete room
+                          </DropdownMenuItem>
+                        </>
+                      ) : (
+                        <DropdownMenuItem
+                          onClick={() => handleLeaveRoom(room.id)}
+                          className="cursor-pointer text-red-300 focus:bg-dark-4 focus:text-red-300"
+                        >
+                          <LogOut size={15} className="mr-2" /> Leave room
+                        </DropdownMenuItem>
+                      )}
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                </div>
+              </div>
+            );
+          })
+        ) : (
+          <div className="flex flex-col items-center justify-center rounded-xl bg-dark-2 py-12 text-center">
+            <p className="text-sm font-medium text-slate-300">
+              {searchQuery
+                ? "No rooms match your search."
+                : "You are not a member of any room yet."}
+            </p>
+            {!searchQuery && (
+              <p className="mt-1 text-xs text-slate-400">
+                Create a new room or paste an invite code on the left to get started.
+              </p>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* Edit Room Dialog (placed cleanly outside DropdownMenu with valid HTML semantics) */}
+      <Dialog open={Boolean(editingRoom)} onOpenChange={(open) => !open && setEditingRoom(null)}>
+        <DialogContent className="border-white/10 bg-dark-1 text-white">
+          <DialogHeader>
+            <DialogTitle>Edit Room Details</DialogTitle>
+            <DialogDescription className="text-slate-400">
+              Update the display name and description for this conference room.
+            </DialogDescription>
+          </DialogHeader>
+          {editingRoom && (
+            <UpdateRoomForm
+              room={editingRoom}
+              onSuccess={() => setEditingRoom(null)}
+            />
+          )}
+        </DialogContent>
+      </Dialog>
+
+      {/* Delete Confirmation Dialog */}
+      <Dialog open={Boolean(deletingRoom)} onOpenChange={(open) => !open && setDeletingRoom(null)}>
+        <DialogContent className="border-white/10 bg-dark-1 text-white">
+          <DialogHeader>
+            <DialogTitle>Delete &ldquo;{deletingRoom?.name}&rdquo;?</DialogTitle>
+            <DialogDescription className="text-slate-400">
+              This will permanently delete the room, remove all members, and clean up its scheduled meetings. This action cannot be undone.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter className="gap-2 sm:justify-end">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setDeletingRoom(null)}
+              className="border-white/15 bg-dark-3 text-white hover:bg-dark-4 hover:text-white"
+            >
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              disabled={isDeleting}
+              onClick={() => deletingRoom && handleDelete(deletingRoom.id)}
+              className="bg-red-600 text-white hover:bg-red-700"
+            >
+              {isDeleting ? "Deleting..." : "Yes, Delete Room"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </div>
+  );
+};
+
+export default MyRooms;
