@@ -1,6 +1,7 @@
 import type { NextAuthConfig } from "next-auth";
 
 export const authConfig = {
+  trustHost: true,
   session: {
     strategy: "jwt",
     maxAge: 7 * 24 * 60 * 60, // 7 days instead of 30-day default

@@ -50,8 +50,22 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ message: "Account created. You can now log in." }, { status: 201 });
   } catch (error) {
     console.error("[REGISTER]", error);
-    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") {
-      return NextResponse.json({ message: "Unable to register with the provided details." }, { status: 409 });
+    if (error instanceof Prisma.PrismaClientKnownRequestError) {
+      if (error.code === "P2002") {
+        return NextResponse.json({ message: "Unable to register with the provided details." }, { status: 409 });
+      }
+      if (error.code === "P2021" || error.code === "P2022") {
+        return NextResponse.json(
+          { message: "Database schema is out of date. Please run prisma migrate deploy." },
+          { status: 503 }
+        );
+      }
+    }
+    if (error instanceof Prisma.PrismaClientInitializationError) {
+      return NextResponse.json(
+        { message: "Database is currently unreachable. Please check your database service." },
+        { status: 503 }
+      );
     }
     return NextResponse.json({ message: "Could not create your account." }, { status: 500 });
   }
