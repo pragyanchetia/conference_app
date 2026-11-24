@@ -60,6 +60,10 @@ export async function POST(request: NextRequest) {
           { status: 503 }
         );
       }
+      return NextResponse.json(
+        { message: `Database error (${error.code}). Please check server logs.` },
+        { status: 500 }
+      );
     }
     if (error instanceof Prisma.PrismaClientInitializationError) {
       return NextResponse.json(
@@ -67,6 +71,10 @@ export async function POST(request: NextRequest) {
         { status: 503 }
       );
     }
-    return NextResponse.json({ message: "Could not create your account." }, { status: 500 });
+    const errCode = (error as { code?: string })?.code;
+    return NextResponse.json(
+      { message: errCode ? `Could not create your account (${errCode}).` : "Could not create your account." },
+      { status: 500 }
+    );
   }
 }

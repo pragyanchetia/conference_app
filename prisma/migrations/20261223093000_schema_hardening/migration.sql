@@ -11,22 +11,21 @@ SET r.`admin` = NULL
 WHERE r.`admin` IS NOT NULL AND u.`id` IS NULL;
 
 -- 2. Drop legacy unused Clerk indexes/columns on User & harden User columns
+-- Split into individual ALTER TABLE statements for TiDB Serverless compatibility
 DROP INDEX `User_userId_key` ON `User`;
 DROP INDEX `User_username_key` ON `User`;
 
-ALTER TABLE `User`
-    DROP COLUMN `userId`,
-    DROP COLUMN `username`,
-    MODIFY `email` VARCHAR(191) NOT NULL,
-    ADD COLUMN `emailVerified` DATETIME(3) NULL,
-    MODIFY `image` TEXT NULL;
+ALTER TABLE `User` DROP COLUMN `userId`;
+ALTER TABLE `User` DROP COLUMN `username`;
+ALTER TABLE `User` MODIFY COLUMN `email` VARCHAR(191) NOT NULL;
+ALTER TABLE `User` ADD COLUMN `emailVerified` DATETIME(3) NULL;
+ALTER TABLE `User` MODIFY COLUMN `image` TEXT NULL;
 
 -- 3. Drop global unique room name constraint, enforce NOT NULL on name & inviteCode, and index/FK admin
 DROP INDEX `Room_name_key` ON `Room`;
 
-ALTER TABLE `Room`
-    MODIFY `name` VARCHAR(191) NOT NULL,
-    MODIFY `inviteCode` VARCHAR(191) NOT NULL;
+ALTER TABLE `Room` MODIFY COLUMN `name` VARCHAR(191) NOT NULL;
+ALTER TABLE `Room` MODIFY COLUMN `inviteCode` VARCHAR(191) NOT NULL;
 
 CREATE INDEX `Room_admin_idx` ON `Room`(`admin`);
 
