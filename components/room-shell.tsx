@@ -20,14 +20,14 @@ const RoomShell = ({
   }
 
   return (
-    <div className="flex min-h-[calc(100vh-5rem)] w-full gap-6">
+    <div className="w-full">
       <Sidebar roomName={roomName} />
-      <div className="flex min-w-0 flex-1 flex-col">
-        <div className="mb-4 flex items-center justify-between rounded-xl bg-dark-1 px-4 py-3 text-white sm:hidden">
-          <span className="truncate text-sm font-semibold text-sky-300">{roomName}</span>
+      <div className="min-w-0 sm:pl-20 lg:pl-64">
+        <div className="mb-4 flex items-center justify-between rounded-2xl bg-dark-1 px-4 py-3 text-white sm:hidden">
+          <span className="truncate text-sm font-semibold text-sky-400">{roomName}</span>
           <MobileNav roomName={roomName} />
         </div>
-        <div className="flex-1">{children}</div>
+        <div className="mx-auto w-full max-w-5xl">{children}</div>
       </div>
     </div>
   );

@@ -12,36 +12,46 @@ const Sidebar = ({ roomName }: { roomName?: string }) => {
   const id = Array.isArray(params.id) ? params.id[0] : String(params.id ?? "");
 
   return (
-    <aside className="sticky top-24 hidden h-fit w-fit flex-col justify-between rounded-2xl bg-dark-1 p-4 text-white sm:flex lg:w-[248px]">
+    <aside className="fixed left-0 top-20 z-40 hidden h-[calc(100vh-5rem)] w-20 flex-col border-r border-white/5 bg-dark-1 px-3 py-6 text-white sm:flex lg:w-64 lg:px-4">
       {roomName && (
-        <div className="mb-4 hidden border-b border-white/10 px-3 pb-3 lg:block">
-          <p className="text-xs uppercase tracking-wider text-slate-400">Active Room</p>
-          <p className="mt-1 truncate text-base font-bold text-sky-300">{roomName}</p>
+        <div className="mb-5 hidden border-b border-white/5 px-3 pb-4 lg:block">
+          <p className="text-[11px] font-medium uppercase tracking-widest text-slate-500">
+            Active room
+          </p>
+          <p className="mt-1 truncate text-base font-bold text-sky-400">{roomName}</p>
         </div>
       )}
-      <div className="flex flex-col gap-2">
+      <nav className="flex flex-col gap-1.5">
         {sidebarLinks.map((link) => {
           const href = link.route === "/" ? `/room/${id}` : `/room/${id}${link.route}`;
-          const isActive = pathname === href;
+          const isActive =
+            pathname === href || (link.route !== "/" && pathname?.startsWith(`${href}/`));
 
           return (
             <Link
               href={href}
               key={link.label}
+              title={link.label}
               className={cn(
-                "flex items-center justify-start gap-3 rounded-xl px-3.5 py-3 transition",
+                "flex items-center justify-center gap-3 rounded-2xl px-3.5 py-3 text-sm font-semibold transition lg:justify-start",
                 {
-                  "bg-blue-1 text-white": isActive,
+                  "bg-sky-400 text-dark-2": isActive,
                   "text-slate-300 hover:bg-dark-3 hover:text-white": !isActive,
                 }
               )}
             >
-              <Image src={link.imgUrl} alt={link.label} width={22} height={22} />
-              <span className="text-sm font-semibold max-lg:hidden">{link.label}</span>
+              <Image
+                src={link.imgUrl}
+                alt=""
+                width={22}
+                height={22}
+                className={cn({ "brightness-0": isActive })}
+              />
+              <span className="max-lg:hidden">{link.label}</span>
             </Link>
           );
         })}
-      </div>
+      </nav>
     </aside>
   );
 };

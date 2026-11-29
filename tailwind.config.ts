@@ -7,7 +7,7 @@ const config = {
     './components/**/*.{ts,tsx}',
     './app/**/*.{ts,tsx}',
     './src/**/*.{ts,tsx}',
-	],
+  ],
   prefix: "",
   theme: {
     container: {
@@ -18,33 +18,39 @@ const config = {
       },
     },
     extend: {
+      fontFamily: {
+        sans: ["var(--font-jakarta)", "ui-sans-serif", "system-ui", "sans-serif"],
+      },
       colors: {
+        // Neutral near-black surfaces
         dark: {
-          1: '#1C1F2E',
-          2: '#161925',
-          3: '#252A41',
-          4: '#1E2757',
+          1: '#15181d', // cards / panels
+          2: '#0c0e11', // page background
+          3: '#1e2228', // inputs / secondary surfaces
+          4: '#2a2f37', // hover / borders
         },
-        blue: {
-          1: '#0E78F9',
-        },
+        // Single fresh-green accent used for primary actions and highlights
         sky: {
           1: '#C9DDFF',
           2: '#ECF0FF',
           3: '#F5FCFF',
+          300: '#9af2a4',
+          400: '#6be675',
+          500: '#55d160',
+          600: '#3fb94c',
+        },
+        blue: {
+          1: '#6be675',
         },
         orange: {
-          1: '#FF742E',
+          1: '#2a2f37',
         },
         purple: {
-          1: '#830EF9',
+          1: '#2a2f37',
         },
         yellow: {
-          1: '#F9A90E',
+          1: '#2a2f37',
         },
-      },
-      backgroundImage: {
-        hero: "url('/images/hero-background.png')",
       },
       keyframes: {
         "accordion-down": {

@@ -10,7 +10,7 @@ const Navbar = () => {
   const { user, isLoading } = useUser();
 
   return (
-    <nav className="relative z-50 flex h-20 w-full items-center justify-between border-b border-white/5 bg-dark-1 px-5 py-4 lg:px-10">
+    <nav className="sticky top-0 z-50 flex h-20 w-full items-center justify-between border-b border-white/5 bg-dark-1 px-5 py-4 lg:px-10">
       <Link href="/" className="flex items-center gap-2" aria-label="Confo home">
         <Image src="/icons/logo.svg" width={32} height={32} alt="Confo logo" />
         <span className="text-2xl font-extrabold uppercase text-sky-400">Confo</span>

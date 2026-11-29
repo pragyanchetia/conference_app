@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { Inter } from "next/font/google";
+import { Plus_Jakarta_Sans } from "next/font/google";
 import "./globals.css";
 import { Toaster } from "@/components/ui/toaster";
 import "@stream-io/video-react-sdk/dist/css/styles.css";
@@ -7,7 +7,11 @@ import "react-datepicker/dist/react-datepicker.css";
 import Navbar from "@/components/navbar";
 import AuthSessionProvider from "@/providers/session-provider";
 
-const inter = Inter({ subsets: ["latin"] });
+const jakarta = Plus_Jakarta_Sans({
+  subsets: ["latin"],
+  variable: "--font-jakarta",
+  display: "swap",
+});
 
 export const metadata: Metadata = {
   title: "Confo — Virtual Meeting Rooms",
@@ -23,8 +27,8 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en">
-      <body className={`${inter.className} bg-dark-2`}>
+    <html lang="en" className={jakarta.variable}>
+      <body className="bg-dark-2 font-sans text-white antialiased">
         <AuthSessionProvider>
           <Navbar />
           {children}

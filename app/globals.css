@@ -12,8 +12,28 @@ input:-webkit-autofill,
 input:-webkit-autofill:hover,
 input:-webkit-autofill:focus {
   -webkit-text-fill-color: #ffffff;
-  -webkit-box-shadow: 0 0 0px 1000px #252a41 inset;
+  -webkit-box-shadow: 0 0 0px 1000px #1e2228 inset;
   transition: background-color 5000s ease-in-out 0s;
+}
+
+/* ======== stream theme (neutral dark + green accent) ======== */
+.str-video {
+  --str-video__primary-color: #6be675;
+  --str-video__background-color: #0c0e11;
+  --str-video__secondary-color: #1e2228;
+}
+
+.str-video__participant-view {
+  border-radius: 18px;
+  overflow: hidden;
+}
+
+.str-video__call-controls__button {
+  border-radius: 9999px;
+}
+
+.str-video__participant-list {
+  background-color: #15181d !important;
 }
 
 /* ======== stream css overrides ======== */
@@ -39,7 +59,7 @@ input:-webkit-autofill:focus {
 }
 
 .str-video__participant-list {
-  background-color: #1c1f2e;
+  background-color: #15181d;
   padding: 10px;
   border-radius: 10px;
   color: white;

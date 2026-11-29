@@ -40,7 +40,8 @@ const MobileNav = ({ roomName }: { roomName?: string }) => {
         <nav className="mt-6 flex flex-col gap-2">
           {sidebarLinks.map((link) => {
             const href = link.route === "/" ? `/room/${roomId}` : `/room/${roomId}${link.route}`;
-            const isActive = pathname === href;
+            const isActive =
+              pathname === href || (link.route !== "/" && pathname?.startsWith(`${href}/`));
 
             return (
               <SheetClose asChild key={link.route}>
@@ -49,12 +50,12 @@ const MobileNav = ({ roomName }: { roomName?: string }) => {
                   className={cn(
                     "flex items-center gap-3 rounded-xl px-4 py-3 text-sm font-semibold transition",
                     {
-                      "bg-blue-1 text-white": isActive,
+                      "bg-sky-400 text-dark-2": isActive,
                       "text-slate-300 hover:bg-dark-3 hover:text-white": !isActive,
                     }
                   )}
                 >
-                  <Image src={link.imgUrl} alt={link.label} width={20} height={20} />
+                  <Image src={link.imgUrl} alt="" width={20} height={20} className={cn({ "brightness-0": isActive })} />
                   <span>{link.label}</span>
                 </Link>
               </SheetClose>
