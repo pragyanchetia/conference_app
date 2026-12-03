@@ -73,7 +73,6 @@ model Meeting {
   description  String?   @db.Text
   startsAt     DateTime
   endedAt      DateTime?
-  isPersonal   Boolean   @default(false)
 
   room      Room  @relation(fields: [roomId], references: [id], onDelete: Cascade)
   createdBy User? @relation("MeetingCreator", fields: [createdById], references: [id], onDelete: SetNull)

@@ -29,7 +29,6 @@ export type meetingRecordType = {
   description: string | null;
   startsAt: string;
   endedAt: string | null;
-  isPersonal: boolean;
 };
 
 export interface HomeCardProps {
@@ -38,6 +37,7 @@ export interface HomeCardProps {
   title: string;
   description: string;
   disabled?: boolean;
+  primary?: boolean;
   handleClick?: () => void;
 }
 
