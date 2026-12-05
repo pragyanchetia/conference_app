@@ -14,7 +14,6 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Button } from "@/components/ui/button";
 import { userType } from "@/components/data-for-lists/data-list";
-import Loader from "./Loader";
 import useUser from "@/hooks/useUser";
 import { toast } from "./ui/use-toast";
 
@@ -88,13 +87,13 @@ const MemberCore = ({
     }
   };
 
-  if (isLoading) return <Loader />;
+  if (isLoading) return <p className="rounded-2xl bg-dark-1 p-6 text-sm text-slate-400">Loading members...</p>;
 
   const isCurrentUserAdmin = Boolean(user?.id && user.id === adminId);
 
   return (
-    <div className="grid grid-rows-[auto_1fr] rounded-xl bg-dark-3">
-      <div className="m-3 flex items-center justify-between rounded-xl bg-dark-2 px-4 py-2.5 text-sm font-semibold">
+    <div className="rounded-2xl border border-white/5 bg-dark-1">
+      <div className="flex items-center justify-between px-5 py-4 text-base font-semibold">
         <span>Members ({members.length})</span>
         {user?.id && !isCurrentUserAdmin && (
           <Button
@@ -108,11 +107,11 @@ const MemberCore = ({
           </Button>
         )}
       </div>
-      <div className="mx-3 mb-3 flex flex-col rounded-xl bg-dark-2 p-2">
+      <div className="grid gap-2 p-3 pt-0 sm:grid-cols-2">
         {members.map((member) => (
           <div
             key={member.id}
-            className="my-1 flex items-center justify-between rounded-xl bg-dark-1 px-3 py-2.5 transition hover:bg-dark-4"
+            className="flex items-center justify-between rounded-xl bg-dark-3 px-3 py-2.5 transition hover:bg-dark-4"
           >
             <div className="min-w-0">
               <p className="truncate text-sm font-medium">{member.name || member.email || "Confo member"}</p>

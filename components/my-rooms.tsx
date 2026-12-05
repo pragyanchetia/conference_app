@@ -94,7 +94,7 @@ const MyRooms = ({
           <Input
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Search rooms..."
+            aria-label="Search rooms"
             className="h-9 border-white/10 bg-dark-3 pl-9 text-sm text-white placeholder:text-slate-400 focus-visible:ring-1 focus-visible:ring-sky-400"
           />
         </div>

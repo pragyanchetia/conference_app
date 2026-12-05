@@ -63,7 +63,6 @@ const JoinRoomForm = () => {
                   <Input
                     disabled={isLoading}
                     className="border-white/10 bg-dark-3 font-mono text-white placeholder:font-sans placeholder:text-slate-400 focus-visible:ring-1 focus-visible:ring-sky-400"
-                    placeholder="Paste invite code from room admin"
                     {...field}
                   />
                 </FormControl>

@@ -80,7 +80,6 @@ const UpdateRoomForm = ({
                 <Input
                   disabled={isLoading}
                   className="border-white/10 bg-dark-3 text-white focus-visible:ring-1 focus-visible:ring-sky-400"
-                  placeholder="Edit room name"
                   {...field}
                 />
               </FormControl>
@@ -100,7 +99,6 @@ const UpdateRoomForm = ({
                 <Input
                   disabled={isLoading}
                   className="border-white/10 bg-dark-3 text-white focus-visible:ring-1 focus-visible:ring-sky-400"
-                  placeholder="Edit room description"
                   {...field}
                 />
               </FormControl>

@@ -71,7 +71,6 @@ const CreateRoomForm = () => {
                   <Input
                     disabled={isLoading}
                     className="border-white/10 bg-dark-3 text-white placeholder:text-slate-400 focus-visible:ring-1 focus-visible:ring-sky-400"
-                    placeholder="e.g., Product Engineering"
                     {...field}
                   />
                 </FormControl>
@@ -91,7 +90,6 @@ const CreateRoomForm = () => {
                   <Input
                     disabled={isLoading}
                     className="border-white/10 bg-dark-3 text-white placeholder:text-slate-400 focus-visible:ring-1 focus-visible:ring-sky-400"
-                    placeholder="What is this room for?"
                     {...field}
                   />
                 </FormControl>

@@ -33,7 +33,6 @@ const MeetingTypeList = ({ initialRoom }: { initialRoom: roomType }) => {
     setRoom(initialRoom);
   }, [initialRoom]);
 
-  // Live ticking clock (updates every 15s so the minute display stays accurate)
   useEffect(() => {
     const timer = setInterval(() => setNow(new Date()), 15_000);
     return () => clearInterval(timer);
@@ -123,30 +122,30 @@ const MeetingTypeList = ({ initialRoom }: { initialRoom: roomType }) => {
 
   return (
     <>
-      <div className="grid min-h-[300px] grid-cols-1 gap-5 rounded-[20px] bg-hero bg-cover bg-center p-5 md:grid-cols-[1.2fr_.8fr] lg:p-8">
-        <div className="flex flex-col justify-between gap-4">
-          <div className="flex flex-col items-start gap-2">
-            <span className="inline-flex rounded-lg bg-black/40 px-3 py-1.5 text-sm font-semibold">
-              Room: {room.name}
-            </span>
+      {/* Hero: simple, no background image */}
+      <section className="rounded-3xl border border-white/5 bg-dark-1 p-6 sm:p-8">
+        <div className="flex flex-col gap-6 md:flex-row md:items-end md:justify-between">
+          <div className="min-w-0 space-y-3">
+            <p className="text-xs font-medium uppercase tracking-widest text-slate-500">Room</p>
+            <h1 className="break-words text-4xl font-extrabold leading-tight sm:text-5xl">
+              {room.name}
+            </h1>
             {room.description && (
-              <p className="max-w-lg rounded-lg bg-black/30 px-3 py-1.5 text-xs text-slate-200">
-                {room.description}
-              </p>
+              <p className="max-w-xl text-sm text-slate-400">{room.description}</p>
             )}
             {isAdmin && room.inviteCode && (
-              <div className="flex flex-wrap items-center gap-2 rounded-lg bg-black/45 px-3 py-2 text-xs sm:text-sm">
-                <span>
-                  Admin Invite Code:{" "}
-                  <code className="font-mono font-semibold text-emerald-300">{room.inviteCode}</code>
-                </span>
+              <div className="flex flex-wrap items-center gap-2 pt-1 text-xs sm:text-sm">
+                <span className="text-slate-400">Invite code</span>
+                <code className="rounded-lg bg-dark-3 px-2.5 py-1 font-mono text-sky-400">
+                  {room.inviteCode}
+                </code>
                 <button
                   type="button"
                   onClick={() => {
                     void navigator.clipboard.writeText(room.inviteCode!);
                     toast({ description: "Invite code copied." });
                   }}
-                  className="inline-flex items-center gap-1 rounded bg-white/10 px-2 py-1 text-xs hover:bg-white/20"
+                  className="inline-flex items-center gap-1 rounded-lg bg-dark-3 px-2.5 py-1 text-xs text-slate-200 hover:bg-dark-4"
                   title="Copy invite code"
                 >
                   <Copy size={12} /> Copy
@@ -155,7 +154,7 @@ const MeetingTypeList = ({ initialRoom }: { initialRoom: roomType }) => {
                   type="button"
                   disabled={isRotatingInvite}
                   onClick={rotateInviteCode}
-                  className="inline-flex items-center gap-1 rounded bg-white/10 px-2 py-1 text-xs hover:bg-white/20 disabled:opacity-50"
+                  className="inline-flex items-center gap-1 rounded-lg bg-dark-3 px-2.5 py-1 text-xs text-slate-200 hover:bg-dark-4 disabled:opacity-50"
                   title="Generate a new invite code and invalidate the old one"
                 >
                   <RefreshCw size={12} className={isRotatingInvite ? "animate-spin" : ""} /> Rotate
@@ -163,47 +162,37 @@ const MeetingTypeList = ({ initialRoom }: { initialRoom: roomType }) => {
               </div>
             )}
           </div>
-          <div>
-            <h1 className="text-4xl font-extrabold lg:text-6xl">
+          <div className="shrink-0 md:text-right">
+            <p className="text-4xl font-bold tabular-nums sm:text-5xl">
               {now.toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit" })}
-            </h1>
-            <p className="mt-1 text-base text-sky-100 lg:text-lg">
+            </p>
+            <p className="mt-1 text-sm text-slate-400">
               {new Intl.DateTimeFormat("en-US", { dateStyle: "full" }).format(now)}
             </p>
           </div>
         </div>
-        <div className="max-h-[340px] overflow-auto rounded-[14px] bg-dark-3/95 p-1">
-          <MemberCore
-            onInviteRotated={(newCode) =>
-              setRoom((prev) => ({ ...prev, inviteCode: newCode }))
-            }
-            onAdminChanged={(newAdminId) =>
-              setRoom((prev) => ({ ...prev, admin: newAdminId }))
-            }
-          />
-        </div>
-      </div>
+      </section>
 
-      <section className="mt-8 grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+      {/* Quick actions */}
+      <section className="mt-6 grid grid-cols-2 gap-4 lg:grid-cols-4">
         <HomeCard
+          primary
           img="/icons/add-meeting.svg"
           title={isCreating ? "Starting..." : "New Meeting"}
-          description="Start an instant video call"
+          description="Start an instant call"
           disabled={isCreating}
           handleClick={() => void createMeeting(true)}
         />
         <HomeCard
           img="/icons/join-meeting.svg"
           title="Join Meeting"
-          description="Open via invitation link"
-          className="bg-blue-1"
+          description="Open via a link"
           handleClick={() => setMeetingState("isJoiningMeeting")}
         />
         <HomeCard
           img="/icons/schedule.svg"
-          title="Schedule Meeting"
-          description="Plan a call for your room"
-          className="bg-purple-1"
+          title="Schedule"
+          description="Plan a call for the room"
           handleClick={() => {
             setCreatedMeeting(null);
             setValues((v) => ({ ...v, dateTime: new Date(Date.now() + 15 * 60_000), description: "" }));
@@ -212,10 +201,17 @@ const MeetingTypeList = ({ initialRoom }: { initialRoom: roomType }) => {
         />
         <HomeCard
           img="/icons/recordings.svg"
-          title="View Recordings"
+          title="Recordings"
           description="Watch recorded sessions"
-          className="bg-yellow-1"
           handleClick={() => router.push(`/room/${roomId}/recordings`)}
+        />
+      </section>
+
+      {/* Members: separate section */}
+      <section className="mt-8">
+        <MemberCore
+          onInviteRotated={(newCode) => setRoom((prev) => ({ ...prev, inviteCode: newCode }))}
+          onAdminChanged={(newAdminId) => setRoom((prev) => ({ ...prev, admin: newAdminId }))}
         />
       </section>
 
@@ -229,11 +225,13 @@ const MeetingTypeList = ({ initialRoom }: { initialRoom: roomType }) => {
           handleClick={() => void createMeeting(false)}
         >
           <div className="flex flex-col gap-3">
-            <label className="text-sm text-slate-200">Meeting title / agenda</label>
+            <label htmlFor="meeting-title" className="text-sm text-slate-200">
+              Meeting title / agenda
+            </label>
             <Textarea
+              id="meeting-title"
               value={values.description}
               onChange={(event) => setValues({ ...values, description: event.target.value })}
-              placeholder="e.g., Sprint Planning & Architecture Review"
               maxLength={180}
               className="border-white/10 bg-dark-3 text-white focus-visible:ring-0"
             />
@@ -249,7 +247,7 @@ const MeetingTypeList = ({ initialRoom }: { initialRoom: roomType }) => {
               timeCaption="time"
               dateFormat="MMMM d, yyyy h:mm aa"
               minDate={new Date()}
-              className="w-full rounded border border-white/10 bg-dark-3 p-2.5 text-white focus:outline-none"
+              className="w-full rounded-md border border-white/10 bg-dark-3 p-2.5 text-white focus:outline-none"
             />
           </div>
         </MeetingModal>
@@ -280,12 +278,17 @@ const MeetingTypeList = ({ initialRoom }: { initialRoom: roomType }) => {
         buttonText="Join Meeting"
         handleClick={joinMeeting}
       >
-        <Input
-          value={values.link}
-          onChange={(event) => setValues({ ...values, link: event.target.value })}
-          placeholder="Paste your Confo meeting link"
-          className="border-white/10 bg-dark-3 text-white focus-visible:ring-0"
-        />
+        <div className="flex flex-col gap-2">
+          <label htmlFor="meeting-link" className="text-sm text-slate-200">
+            Meeting link
+          </label>
+          <Input
+            id="meeting-link"
+            value={values.link}
+            onChange={(event) => setValues({ ...values, link: event.target.value })}
+            className="border-white/10 bg-dark-3 text-white focus-visible:ring-0"
+          />
+        </div>
       </MeetingModal>
     </>
   );

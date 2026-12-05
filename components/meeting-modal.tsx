@@ -36,7 +36,7 @@ const MeetingModal = ({
           {children}
           <Button
             disabled={buttonDisabled}
-            className="bg-blue-1 text-white hover:bg-blue-600 focus-visible:ring-0 focus-visible:ring-offset-0"
+            className="bg-sky-400 font-semibold text-dark-2 hover:bg-sky-500 focus-visible:ring-0 focus-visible:ring-offset-0"
             onClick={handleClick}
           >
             {buttonIcon && (
