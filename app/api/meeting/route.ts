@@ -27,6 +27,95 @@ async function getAuthorizedRoomWithMembers(roomId: string, userId: string) {
   });
 }
 
+type RawParticipant = {
+  user?: { id?: string; name?: string; image?: string };
+  user_id?: string;
+  joined_at?: string;
+  left_at?: string;
+};
+
+type ParticipantSummary = {
+  id: string;
+  name: string | null;
+  email: string | null;
+  image: string | null;
+  joinedAt: string | null;
+  leftAt: string | null;
+};
+
+async function loadMeetingDetails(meeting: {
+  streamCallId: string;
+  startsAt: Date;
+  endedAt: Date | null;
+}) {
+  const participants = new Map<string, ParticipantSummary>();
+  const recordings: { filename: string; url: string; startTime: string | null; endTime: string | null }[] = [];
+
+  const streamClient = getStreamServerClient();
+  if (!streamClient) return { participants: [], recordings };
+
+  const call = streamClient.video.call("default", meeting.streamCallId);
+
+  try {
+    const res: any = await call.get();
+    const raw = (res?.call?.session?.participants ?? []) as RawParticipant[];
+    for (const p of raw) {
+      const id = p.user?.id ?? p.user_id;
+      if (!id) continue;
+      const existing = participants.get(id);
+      const joinedAt = p.joined_at ?? null;
+      const leftAt = p.left_at ?? null;
+      if (!existing) {
+        participants.set(id, {
+          id,
+          name: p.user?.name ?? null,
+          email: null,
+          image: p.user?.image ?? null,
+          joinedAt,
+          leftAt,
+        });
+      } else {
+        if (joinedAt && (!existing.joinedAt || joinedAt < existing.joinedAt)) existing.joinedAt = joinedAt;
+        if (leftAt && (!existing.leftAt || leftAt > existing.leftAt)) existing.leftAt = leftAt;
+      }
+    }
+  } catch (error) {
+    console.error("[MEETING_DETAIL_PARTICIPANTS]", error);
+  }
+
+  try {
+    const res: any = await call.listRecordings();
+    for (const r of (res?.recordings ?? []) as any[]) {
+      if (!r?.url) continue;
+      recordings.push({
+        filename: r.filename || "Recording",
+        url: r.url,
+        startTime: r.start_time ? String(r.start_time) : null,
+        endTime: r.end_time ? String(r.end_time) : null,
+      });
+    }
+  } catch (error) {
+    console.error("[MEETING_DETAIL_RECORDINGS]", error);
+  }
+
+  if (participants.size > 0) {
+    const users = await db.user.findMany({
+      where: { id: { in: Array.from(participants.keys()) } },
+      select: { id: true, name: true, email: true, image: true },
+    });
+    for (const u of users) {
+      const entry = participants.get(u.id);
+      if (entry) {
+        entry.name = u.name || entry.name;
+        entry.email = u.email;
+        entry.image = u.image || entry.image;
+      }
+    }
+  }
+
+  return { participants: Array.from(participants.values()), recordings };
+}
+
 export async function GET(request: NextRequest) {
   try {
     const profile = await currentProfile();
@@ -34,6 +123,7 @@ export async function GET(request: NextRequest) {
 
     const roomId = request.nextUrl.searchParams.get("roomId") || "";
     const callId = request.nextUrl.searchParams.get("callId") || "";
+    const wantsDetail = request.nextUrl.searchParams.get("detail") === "1";
     if (!roomId) return NextResponse.json({ message: "roomId is required." }, { status: 400 });
 
     const room = await db.room.findFirst({
@@ -45,15 +135,19 @@ export async function GET(request: NextRequest) {
     if (callId) {
       const meeting = await db.meeting.findFirst({
         where: { roomId, streamCallId: callId },
+        include: { createdBy: { select: { id: true, name: true, email: true, image: true } } },
       });
       if (!meeting) {
         return NextResponse.json({ message: "Meeting not found in this room." }, { status: 404 });
       }
-      return NextResponse.json({ meeting });
+      if (!wantsDetail) return NextResponse.json({ meeting });
+
+      const { participants, recordings } = await loadMeetingDetails(meeting);
+      return NextResponse.json({ meeting, participants, recordings });
     }
 
     const meetings = await db.meeting.findMany({
-      where: { roomId, isPersonal: false },
+      where: { roomId },
       orderBy: { startsAt: "desc" },
       take: 100,
     });
@@ -74,7 +168,6 @@ export async function POST(request: NextRequest) {
 
     const roomId = typeof body.roomId === "string" ? body.roomId.trim() : "";
     const instant = Boolean(body.instant);
-    const isPersonal = Boolean(body.isPersonal);
     const rawDescription = typeof body.description === "string" ? body.description.trim() : "";
 
     if (!roomId) return NextResponse.json({ message: "roomId is required." }, { status: 400 });
@@ -93,9 +186,8 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // Parse start time
     let startsAt = new Date();
-    if (!instant && !isPersonal && typeof body.startsAt === "string") {
+    if (!instant && typeof body.startsAt === "string") {
       const parsed = new Date(body.startsAt);
       if (Number.isNaN(parsed.getTime())) {
         return NextResponse.json({ message: "Invalid meeting start date/time." }, { status: 400 });
@@ -106,7 +198,6 @@ export async function POST(request: NextRequest) {
       startsAt = parsed;
     }
 
-    // Upsert room users in Stream so member assignment succeeds cleanly
     await streamClient.upsertUsers({
       users: Object.fromEntries(
         room.user.map((u) => [
@@ -120,10 +211,8 @@ export async function POST(request: NextRequest) {
       ),
     });
 
-    const streamCallId = isPersonal ? `personal-${room.id}` : crypto.randomUUID();
-    const title = isPersonal
-      ? `${room.name} — Always-On Room`
-      : rawDescription
+    const streamCallId = crypto.randomUUID();
+    const title = rawDescription
       ? rawDescription.slice(0, 100)
       : instant
       ? "Instant Meeting"
@@ -141,26 +230,18 @@ export async function POST(request: NextRequest) {
         custom: {
           roomId: room.id,
           description: title,
-          isPersonal,
         },
       },
     });
 
-    const meeting = await db.meeting.upsert({
-      where: { streamCallId },
-      update: {
-        title,
-        description: rawDescription || title,
-        ...(isPersonal ? { endedAt: null } : {}),
-      },
-      create: {
+    const meeting = await db.meeting.create({
+      data: {
         streamCallId,
         roomId: room.id,
         createdById: profile.id,
         title,
         description: rawDescription || title,
         startsAt,
-        isPersonal,
       },
     });
 

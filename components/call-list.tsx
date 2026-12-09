@@ -67,7 +67,10 @@ const CallList = ({ type }: { type: "ended" | "upcoming" | "recordings" }) => {
           const startsAt = meeting.startsAt
             ? new Date(meeting.startsAt).toLocaleString()
             : "Date unavailable";
-          const relativeLink = `/room/${roomId}/meeting/${meeting.streamCallId}`;
+          const relativeLink =
+            type === "ended"
+              ? `/room/${roomId}/previous/${meeting.streamCallId}`
+              : `/room/${roomId}/meeting/${meeting.streamCallId}`;
           return (
             <MeetingCard
               key={meeting.id}
