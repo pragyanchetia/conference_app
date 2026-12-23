@@ -1,96 +1,100 @@
 "use client";
 
 import { CallRecording, useStreamVideoClient } from "@stream-io/video-react-sdk";
-import { useEffect, useState } from "react";
-import { useParams } from "next/navigation";
-import axios from "axios";
-import useUser from "./useUser";
-import { meetingRecordType } from "@/components/data-for-lists/data-list";
+import { useEffect, useMemo, useState } from "react";
+import { useRoomMeetings } from "@/providers/room-meetings-provider";
 
-export const useGetCalls = (mode: "ended" | "upcoming" | "recordings") => {
-  const [meetings, setMeetings] = useState<meetingRecordType[]>([]);
+export const useGetCalls = (mode: "ongoing" | "upcoming" | "ended" | "recordings") => {
+  const {
+    meetings,
+    ongoingCalls,
+    upcomingCalls,
+    endedCalls,
+    isLoading: isMeetingsLoading,
+    endingCallId,
+    endMeeting,
+    canManageMeeting,
+  } = useRoomMeetings();
+
   const [callRecordings, setCallRecordings] = useState<CallRecording[]>([]);
-  const [isLoading, setIsLoading] = useState(true);
+  const [isRecordingsLoading, setIsRecordingsLoading] = useState(mode === "recordings");
   const client = useStreamVideoClient();
-  const { user } = useUser();
-  const params = useParams();
-  const roomId = Array.isArray(params.id) ? params.id[0] : String(params.id ?? "");
+
+  // Stable key of candidate call IDs so background meeting polls don't re-hammer Stream recordings API
+  const recordingCandidateIdsKey = useMemo(
+    () =>
+      meetings
+        .slice(0, 20)
+        .map((m) => m.streamCallId)
+        .join(","),
+    [meetings]
+  );
 
   useEffect(() => {
+    if (mode !== "recordings") return;
     let cancelled = false;
 
-    const loadCalls = async () => {
-      if (!user?.id || !roomId) {
-        setIsLoading(!user?.id);
+    const loadRecordings = async () => {
+      if (!client) {
+        setIsRecordingsLoading(true);
         return;
       }
-      // For recordings mode we also need the Stream client ready
-      if (mode === "recordings" && !client) {
-        setIsLoading(true);
+      if (isMeetingsLoading) return;
+
+      const candidateIds = recordingCandidateIdsKey
+        ? recordingCandidateIdsKey.split(",").filter(Boolean)
+        : [];
+
+      if (candidateIds.length === 0) {
+        setCallRecordings([]);
+        setIsRecordingsLoading(false);
         return;
       }
 
-      setIsLoading(true);
+      setIsRecordingsLoading(true);
       try {
-        const res = await axios.get<{ meetings: meetingRecordType[] }>("/api/meeting", {
-          params: { roomId },
-        });
-        if (cancelled) return;
-        const roomMeetings = res.data.meetings || [];
-        setMeetings(roomMeetings);
+        const allRecordings: CallRecording[] = [];
+        const chunkSize = 4;
 
-        // ONLY query Stream recordings when viewing the Recordings tab, with bounded concurrency (chunks of 4)
-        if (mode === "recordings" && client && roomMeetings.length > 0) {
-          const candidates = roomMeetings.slice(0, 20);
-          const allRecordings: CallRecording[] = [];
-          const chunkSize = 4;
-
-          for (let i = 0; i < candidates.length; i += chunkSize) {
-            if (cancelled) return;
-            const chunk = candidates.slice(i, i + chunkSize);
-            const results = await Promise.all(
-              chunk.map(async (m) => {
-                try {
-                  const call = client.call("default", m.streamCallId);
-                  const recResponse = await call.queryRecordings();
-                  return recResponse.recordings || [];
-                } catch {
-                  return [];
-                }
-              })
-            );
-            allRecordings.push(...results.flat());
-          }
-          if (!cancelled) setCallRecordings(allRecordings);
+        for (let i = 0; i < candidateIds.length; i += chunkSize) {
+          if (cancelled) return;
+          const chunk = candidateIds.slice(i, i + chunkSize);
+          const results = await Promise.all(
+            chunk.map(async (streamCallId) => {
+              try {
+                const call = client.call("default", streamCallId);
+                const recResponse = await call.queryRecordings();
+                return recResponse.recordings || [];
+              } catch {
+                return [];
+              }
+            })
+          );
+          allRecordings.push(...results.flat());
         }
-      } catch (error) {
-        console.error("Could not load calls:", error);
-        if (!cancelled) {
-          setMeetings([]);
-          setCallRecordings([]);
-        }
+        if (!cancelled) setCallRecordings(allRecordings);
       } finally {
-        if (!cancelled) setIsLoading(false);
+        if (!cancelled) setIsRecordingsLoading(false);
       }
     };
 
-    void loadCalls();
+    void loadRecordings();
     return () => {
       cancelled = true;
     };
-  }, [client, user?.id, roomId, mode]);
+  }, [client, isMeetingsLoading, mode, recordingCandidateIdsKey]);
 
-  const now = Date.now();
-  const endedCalls = meetings.filter((m) => {
-    const startMs = new Date(m.startsAt).getTime();
-    return Boolean(m.endedAt) || startMs < now;
-  });
-  const upcomingCalls = meetings
-    .filter((m) => {
-      const startMs = new Date(m.startsAt).getTime();
-      return !m.endedAt && startMs >= now;
-    })
-    .sort((a, b) => new Date(a.startsAt).getTime() - new Date(b.startsAt).getTime());
+  const isLoading =
+    mode === "recordings" ? isMeetingsLoading || isRecordingsLoading : isMeetingsLoading;
 
-  return { endedCalls, upcomingCalls, callRecordings, isLoading };
+  return {
+    ongoingCalls,
+    upcomingCalls,
+    endedCalls,
+    callRecordings,
+    isLoading,
+    endingCallId,
+    endMeeting,
+    canManageMeeting,
+  };
 };

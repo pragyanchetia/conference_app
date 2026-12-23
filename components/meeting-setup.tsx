@@ -2,17 +2,24 @@
 
 import { useEffect, useState } from "react";
 import { DeviceSettings, VideoPreview, useCall } from "@stream-io/video-react-sdk";
+import { Check, Copy, Share2 } from "lucide-react";
 import { Button } from "./ui/button";
 import { toast } from "./ui/use-toast";
+import { copyTextToClipboard, shareOrCopyMeetingLink } from "@/lib/share-meeting";
 
 const MeetingSetup = ({
   setIsSetupComplete,
+  meetingLink,
+  meetingTitle,
 }: {
   setIsSetupComplete: (value: boolean) => void;
+  meetingLink: string;
+  meetingTitle?: string;
 }) => {
   const call = useCall();
   const [isMicCamToggleOn, setIsMicCamToggleOn] = useState(false);
   const [isJoining, setIsJoining] = useState(false);
+  const [copied, setCopied] = useState(false);
   const [deviceWarning, setDeviceWarning] = useState<string | null>(null);
 
   useEffect(() => {
@@ -57,7 +64,62 @@ const MeetingSetup = ({
 
   return (
     <div className="flex min-h-[calc(100vh-7rem)] w-full flex-col items-center justify-center gap-4 px-4 text-white">
-      <h1 className="text-2xl font-bold">Audio &amp; Video Setup</h1>
+      <div className="text-center">
+        <h1 className="text-2xl font-bold">{meetingTitle || "Audio & Video Setup"}</h1>
+        <p className="mt-1 text-xs text-slate-400">
+          Check your camera and microphone, or share the meeting link before joining
+        </p>
+      </div>
+
+      {/* Shareable link bar in setup lobby */}
+      <div className="flex w-full max-w-[520px] flex-wrap items-center justify-between gap-2 rounded-xl border border-white/10 bg-dark-1 px-3.5 py-2.5">
+        <span className="min-w-0 flex-1 truncate font-mono text-xs text-sky-300">
+          {meetingLink}
+        </span>
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={async () => {
+              const ok = await copyTextToClipboard(meetingLink);
+              if (ok) {
+                setCopied(true);
+                window.setTimeout(() => setCopied(false), 1600);
+                toast({ title: "Meeting link copied." });
+              }
+            }}
+            className="inline-flex items-center gap-1 rounded-lg bg-dark-3 px-2.5 py-1.5 text-xs font-medium text-white hover:bg-dark-4"
+          >
+            {copied ? (
+              <>
+                <Check size={13} className="text-emerald-300" /> Copied
+              </>
+            ) : (
+              <>
+                <Copy size={13} /> Copy
+              </>
+            )}
+          </button>
+          <button
+            type="button"
+            onClick={async () => {
+              const outcome = await shareOrCopyMeetingLink({
+                title: meetingTitle || "Confo Meeting",
+                url: meetingLink,
+              });
+              if (outcome === "shared") toast({ title: "Meeting link shared." });
+              else if (outcome === "copied") {
+                setCopied(true);
+                window.setTimeout(() => setCopied(false), 1600);
+                toast({ title: "Meeting link copied." });
+              }
+            }}
+            className="inline-flex items-center gap-1 rounded-lg bg-sky-400/20 px-2.5 py-1.5 text-xs font-medium text-sky-300 hover:bg-sky-400/30"
+          >
+            <Share2 size={13} /> Share
+          </button>
+        </div>
+      </div>
+
       <div className="flex w-full max-w-[520px] flex-col items-center justify-center overflow-hidden rounded-xl bg-dark-1 p-3">
         <VideoPreview />
       </div>

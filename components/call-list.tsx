@@ -5,16 +5,32 @@ import { useParams, useRouter } from "next/navigation";
 import { useGetCalls } from "@/hooks/useGetCalls";
 import MeetingCard from "./meeting-card";
 import { LoaderCircle } from "lucide-react";
+import { toast } from "./ui/use-toast";
 
-const CallList = ({ type }: { type: "ended" | "upcoming" | "recordings" }) => {
-  const { endedCalls, upcomingCalls, callRecordings, isLoading } = useGetCalls(type);
+const CallList = ({
+  type,
+}: {
+  type: "ongoing" | "upcoming" | "ended" | "recordings";
+}) => {
+  const {
+    ongoingCalls,
+    endedCalls,
+    upcomingCalls,
+    callRecordings,
+    isLoading,
+    endingCallId,
+    endMeeting,
+    canManageMeeting,
+  } = useGetCalls(type);
   const router = useRouter();
   const params = useParams();
   const roomId = Array.isArray(params.id) ? params.id[0] : String(params.id ?? "");
 
   const noCallsMessage =
-    type === "ended"
-      ? "No previous calls in this room yet."
+    type === "ongoing"
+      ? "No ongoing meetings right now."
+      : type === "ended"
+      ? "No previous calls in this room yet. Ongoing calls move here once ended by the host."
       : type === "recordings"
       ? "No recordings available for this room."
       : "No upcoming scheduled calls.";
@@ -42,7 +58,9 @@ const CallList = ({ type }: { type: "ended" | "upcoming" | "recordings" }) => {
                 key={`${item.url || item.filename}-${item.start_time}`}
                 icon="/icons/recordings.svg"
                 title={item.filename || "Meeting recording"}
-                date={item.start_time ? new Date(item.start_time).toLocaleString() : "Date unavailable"}
+                date={
+                  item.start_time ? new Date(item.start_time).toLocaleString() : "Date unavailable"
+                }
                 buttonIcon1="/icons/play.svg"
                 buttonText="Play"
                 link={item.url || "#"}
@@ -59,7 +77,9 @@ const CallList = ({ type }: { type: "ended" | "upcoming" | "recordings" }) => {
     );
   }
 
-  const calls = type === "ended" ? endedCalls : upcomingCalls;
+  const calls =
+    type === "ongoing" ? ongoingCalls : type === "ended" ? endedCalls : upcomingCalls;
+
   return (
     <div className="grid grid-cols-1 gap-5 xl:grid-cols-2">
       {calls.length ? (
@@ -71,19 +91,36 @@ const CallList = ({ type }: { type: "ended" | "upcoming" | "recordings" }) => {
             type === "ended"
               ? `/room/${roomId}/previous/${meeting.streamCallId}`
               : `/room/${roomId}/meeting/${meeting.streamCallId}`;
+          const hostName =
+            meeting.createdBy?.name || meeting.createdBy?.email || undefined;
+
           return (
             <MeetingCard
               key={meeting.id}
-              icon={type === "ended" ? "/icons/previous.svg" : "/icons/upcoming.svg"}
+              icon={
+                type === "ended"
+                  ? "/icons/previous.svg"
+                  : type === "ongoing"
+                  ? "/icons/Video.svg"
+                  : "/icons/upcoming.svg"
+              }
               title={meeting.title}
               subtitle={
                 meeting.description && meeting.description !== meeting.title
                   ? meeting.description
                   : undefined
               }
+              hostName={hostName}
               date={startsAt}
               isPreviousMeeting={type === "ended"}
-              buttonText="Join"
+              isOngoingMeeting={type === "ongoing"}
+              canEndMeeting={type === "ongoing" && canManageMeeting(meeting)}
+              isEndingMeeting={endingCallId === meeting.streamCallId}
+              onEndMeeting={async () => {
+                const ok = await endMeeting(meeting.streamCallId);
+                if (ok) toast({ title: "Meeting ended for everyone." });
+              }}
+              buttonText={type === "ongoing" ? "Join Live" : "Join"}
               link={relativeLink}
               handleClick={() => router.push(relativeLink)}
             />

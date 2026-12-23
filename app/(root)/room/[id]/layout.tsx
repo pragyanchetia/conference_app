@@ -4,6 +4,7 @@ import { redirect } from "next/navigation";
 import { currentProfile } from "@/lib/current-profile";
 import { currentRoom } from "@/lib/current-room";
 import StreamVideoProvider from "@/providers/stream-video-providers";
+import { RoomMeetingsProvider } from "@/providers/room-meetings-provider";
 import RoomShell from "@/components/room-shell";
 import { Button } from "@/components/ui/button";
 
@@ -38,7 +39,9 @@ const RoomLayout = async ({
 
   return (
     <StreamVideoProvider>
-      <RoomShell roomName={room.name}>{children}</RoomShell>
+      <RoomMeetingsProvider roomId={room.id} roomAdminId={room.admin}>
+        <RoomShell roomName={room.name}>{children}</RoomShell>
+      </RoomMeetingsProvider>
     </StreamVideoProvider>
   );
 };

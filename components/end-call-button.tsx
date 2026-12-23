@@ -1,18 +1,23 @@
 "use client";
 
-import axios from "axios";
+import { useState } from "react";
 import { useCall, useCallStateHooks } from "@stream-io/video-react-sdk";
 import { Button } from "./ui/button";
 import { toast } from "./ui/use-toast";
+import { meetingRecordType } from "./data-for-lists/data-list";
+import { useRoomMeetings } from "@/providers/room-meetings-provider";
 
 export interface EndCallProps {
   roomId: string;
+  meetingRecord?: meetingRecordType | null;
   onleave: boolean;
   setOnLeave: (onleave: boolean) => void;
 }
 
-const EndCallButton = ({ roomId, onleave, setOnLeave }: EndCallProps) => {
+const EndCallButton = ({ meetingRecord, setOnLeave }: EndCallProps) => {
   const call = useCall();
+  const { roomAdminId, endMeeting } = useRoomMeetings();
+  const [isEnding, setIsEnding] = useState(false);
 
   if (!call) {
     throw new Error("useStreamCall must be used within a StreamCall component.");
@@ -21,30 +26,45 @@ const EndCallButton = ({ roomId, onleave, setOnLeave }: EndCallProps) => {
   const { useLocalParticipant } = useCallStateHooks();
   const localParticipant = useLocalParticipant();
 
-  const isMeetingOwner =
-    localParticipant &&
-    call.state.createdBy &&
-    localParticipant.userId === call.state.createdBy.id;
+  const localUserId = localParticipant?.userId;
+  const isMeetingHost = Boolean(
+    localUserId &&
+      ((call.state.createdBy && localUserId === call.state.createdBy.id) ||
+        (meetingRecord?.createdById && localUserId === meetingRecord.createdById))
+  );
+  const isRoomAdmin = Boolean(localUserId && roomAdminId && localUserId === roomAdminId);
 
-  if (!isMeetingOwner) return null;
+  if (!isMeetingHost && !isRoomAdmin) return null;
 
-  const endCall = async () => {
+  const handleEndCall = async () => {
+    if (isEnding) return;
+    setIsEnding(true);
     try {
-      await call.endCall();
-      await axios
-        .patch("/api/meeting", { roomId, streamCallId: call.id })
-        .catch(() => undefined);
-      setOnLeave(!onleave);
+      // Update DB endedAt first and terminate Stream call server-side so all devices sync cleanly
+      const ok = await endMeeting(call.id);
+      if (!ok) {
+        setIsEnding(false);
+        return;
+      }
+      await call.endCall().catch(() => undefined);
+      setOnLeave(true);
       toast({ title: "Meeting ended for everyone" });
     } catch (error) {
       console.error("Could not end call:", error);
       toast({ title: "Could not end call. Please try again." });
+    } finally {
+      setIsEnding(false);
     }
   };
 
   return (
-    <Button onClick={endCall} className="bg-red-600 text-white hover:bg-red-700">
-      End call for everyone
+    <Button
+      type="button"
+      disabled={isEnding}
+      onClick={handleEndCall}
+      className="bg-red-600 text-white hover:bg-red-700"
+    >
+      {isEnding ? "Ending..." : "End call for everyone"}
     </Button>
   );
 };

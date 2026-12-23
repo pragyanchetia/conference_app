@@ -3,8 +3,26 @@ import { currentProfile } from "@/lib/current-profile";
 import { db } from "@/lib/db";
 import { getStreamServerClient } from "@/lib/stream-server";
 
-const unauthorized = () => NextResponse.json({ message: "Please log in first." }, { status: 401 });
-const forbidden = () => NextResponse.json({ message: "You are not a member of this room." }, { status: 403 });
+export const dynamic = "force-dynamic";
+
+const NO_STORE_HEADERS = {
+  "Cache-Control": "no-store, no-cache, must-revalidate, proxy-revalidate",
+};
+
+const unauthorized = () =>
+  NextResponse.json({ message: "Please log in first." }, { status: 401, headers: NO_STORE_HEADERS });
+const forbidden = () =>
+  NextResponse.json(
+    { message: "You are not a member of this room." },
+    { status: 403, headers: NO_STORE_HEADERS }
+  );
+
+const creatorSelect = {
+  id: true,
+  name: true,
+  email: true,
+  image: true,
+} as const;
 
 async function parseJsonBody(request: NextRequest): Promise<Record<string, unknown> | null> {
   try {
@@ -22,7 +40,7 @@ async function getAuthorizedRoomWithMembers(roomId: string, userId: string) {
       id: true,
       name: true,
       admin: true,
-      user: { select: { id: true, name: true, email: true, image: true } },
+      user: { select: creatorSelect },
     },
   });
 }
@@ -101,7 +119,7 @@ async function loadMeetingDetails(meeting: {
   if (participants.size > 0) {
     const users = await db.user.findMany({
       where: { id: { in: Array.from(participants.keys()) } },
-      select: { id: true, name: true, email: true, image: true },
+      select: creatorSelect,
     });
     for (const u of users) {
       const entry = participants.get(u.id);
@@ -121,10 +139,34 @@ export async function GET(request: NextRequest) {
     const profile = await currentProfile();
     if (!profile) return unauthorized();
 
+    const scope = request.nextUrl.searchParams.get("scope") || "";
+    if (scope === "active") {
+      // Fetch all ongoing (started & unended) meetings across rooms the user belongs to
+      const activeMeetings = await db.meeting.findMany({
+        where: {
+          endedAt: null,
+          startsAt: { lte: new Date() },
+          room: { user: { some: { id: profile.id } } },
+        },
+        include: {
+          createdBy: { select: creatorSelect },
+          room: { select: { id: true, name: true } },
+        },
+        orderBy: { startsAt: "desc" },
+        take: 30,
+      });
+      return NextResponse.json({ meetings: activeMeetings }, { headers: NO_STORE_HEADERS });
+    }
+
     const roomId = request.nextUrl.searchParams.get("roomId") || "";
     const callId = request.nextUrl.searchParams.get("callId") || "";
     const wantsDetail = request.nextUrl.searchParams.get("detail") === "1";
-    if (!roomId) return NextResponse.json({ message: "roomId is required." }, { status: 400 });
+    if (!roomId) {
+      return NextResponse.json(
+        { message: "roomId is required." },
+        { status: 400, headers: NO_STORE_HEADERS }
+      );
+    }
 
     const room = await db.room.findFirst({
       where: { id: roomId, user: { some: { id: profile.id } } },
@@ -135,26 +177,35 @@ export async function GET(request: NextRequest) {
     if (callId) {
       const meeting = await db.meeting.findFirst({
         where: { roomId, streamCallId: callId },
-        include: { createdBy: { select: { id: true, name: true, email: true, image: true } } },
+        include: { createdBy: { select: creatorSelect } },
       });
       if (!meeting) {
-        return NextResponse.json({ message: "Meeting not found in this room." }, { status: 404 });
+        return NextResponse.json(
+          { message: "Meeting not found in this room." },
+          { status: 404, headers: NO_STORE_HEADERS }
+        );
       }
-      if (!wantsDetail) return NextResponse.json({ meeting });
+      if (!wantsDetail) {
+        return NextResponse.json({ meeting }, { headers: NO_STORE_HEADERS });
+      }
 
       const { participants, recordings } = await loadMeetingDetails(meeting);
-      return NextResponse.json({ meeting, participants, recordings });
+      return NextResponse.json({ meeting, participants, recordings }, { headers: NO_STORE_HEADERS });
     }
 
     const meetings = await db.meeting.findMany({
       where: { roomId },
+      include: { createdBy: { select: creatorSelect } },
       orderBy: { startsAt: "desc" },
       take: 100,
     });
-    return NextResponse.json({ meetings });
+    return NextResponse.json({ meetings }, { headers: NO_STORE_HEADERS });
   } catch (error) {
     console.error("[MEETING_GET]", error);
-    return NextResponse.json({ message: "Could not load meetings." }, { status: 500 });
+    return NextResponse.json(
+      { message: "Could not load meetings." },
+      { status: 500, headers: NO_STORE_HEADERS }
+    );
   }
 }
 
@@ -164,15 +215,28 @@ export async function POST(request: NextRequest) {
     if (!profile) return unauthorized();
 
     const body = await parseJsonBody(request);
-    if (!body) return NextResponse.json({ message: "Invalid JSON payload." }, { status: 400 });
+    if (!body) {
+      return NextResponse.json(
+        { message: "Invalid JSON payload." },
+        { status: 400, headers: NO_STORE_HEADERS }
+      );
+    }
 
     const roomId = typeof body.roomId === "string" ? body.roomId.trim() : "";
     const instant = Boolean(body.instant);
     const rawDescription = typeof body.description === "string" ? body.description.trim() : "";
 
-    if (!roomId) return NextResponse.json({ message: "roomId is required." }, { status: 400 });
+    if (!roomId) {
+      return NextResponse.json(
+        { message: "roomId is required." },
+        { status: 400, headers: NO_STORE_HEADERS }
+      );
+    }
     if (rawDescription.length > 500) {
-      return NextResponse.json({ message: "Description must be 500 characters or less." }, { status: 400 });
+      return NextResponse.json(
+        { message: "Description must be 500 characters or less." },
+        { status: 400, headers: NO_STORE_HEADERS }
+      );
     }
 
     const room = await getAuthorizedRoomWithMembers(roomId, profile.id);
@@ -182,7 +246,7 @@ export async function POST(request: NextRequest) {
     if (!streamClient) {
       return NextResponse.json(
         { message: "Stream Video server credentials are not configured." },
-        { status: 503 }
+        { status: 503, headers: NO_STORE_HEADERS }
       );
     }
 
@@ -190,10 +254,16 @@ export async function POST(request: NextRequest) {
     if (!instant && typeof body.startsAt === "string") {
       const parsed = new Date(body.startsAt);
       if (Number.isNaN(parsed.getTime())) {
-        return NextResponse.json({ message: "Invalid meeting start date/time." }, { status: 400 });
+        return NextResponse.json(
+          { message: "Invalid meeting start date/time." },
+          { status: 400, headers: NO_STORE_HEADERS }
+        );
       }
       if (parsed.getTime() < Date.now() - 60_000) {
-        return NextResponse.json({ message: "Choose a meeting time in the future." }, { status: 400 });
+        return NextResponse.json(
+          { message: "Choose a meeting time in the future." },
+          { status: 400, headers: NO_STORE_HEADERS }
+        );
       }
       startsAt = parsed;
     }
@@ -217,9 +287,12 @@ export async function POST(request: NextRequest) {
       : instant
       ? "Instant Meeting"
       : "Scheduled Meeting";
+    const hostName = profile.name || profile.email || "Team member";
 
     const call = streamClient.video.call("default", streamCallId);
     await call.getOrCreate({
+      // Notify all room members immediately over Stream WebSocket across devices
+      notify: true,
       data: {
         created_by_id: profile.id,
         starts_at: startsAt.toISOString(),
@@ -229,7 +302,11 @@ export async function POST(request: NextRequest) {
         })),
         custom: {
           roomId: room.id,
+          roomName: room.name,
           description: title,
+          instant,
+          createdById: profile.id,
+          createdByName: hostName,
         },
       },
     });
@@ -243,12 +320,16 @@ export async function POST(request: NextRequest) {
         description: rawDescription || title,
         startsAt,
       },
+      include: { createdBy: { select: creatorSelect } },
     });
 
-    return NextResponse.json({ meeting }, { status: 201 });
+    return NextResponse.json({ meeting }, { status: 201, headers: NO_STORE_HEADERS });
   } catch (error) {
     console.error("[MEETING_POST]", error);
-    return NextResponse.json({ message: "Could not create the meeting." }, { status: 500 });
+    return NextResponse.json(
+      { message: "Could not create the meeting." },
+      { status: 500, headers: NO_STORE_HEADERS }
+    );
   }
 }
 
@@ -258,12 +339,20 @@ export async function PATCH(request: NextRequest) {
     if (!profile) return unauthorized();
 
     const body = await parseJsonBody(request);
-    if (!body) return NextResponse.json({ message: "Invalid JSON payload." }, { status: 400 });
+    if (!body) {
+      return NextResponse.json(
+        { message: "Invalid JSON payload." },
+        { status: 400, headers: NO_STORE_HEADERS }
+      );
+    }
 
     const roomId = typeof body.roomId === "string" ? body.roomId.trim() : "";
     const streamCallId = typeof body.streamCallId === "string" ? body.streamCallId.trim() : "";
     if (!roomId || !streamCallId) {
-      return NextResponse.json({ message: "roomId and streamCallId are required." }, { status: 400 });
+      return NextResponse.json(
+        { message: "roomId and streamCallId are required." },
+        { status: 400, headers: NO_STORE_HEADERS }
+      );
     }
 
     const room = await db.room.findFirst({
@@ -275,19 +364,50 @@ export async function PATCH(request: NextRequest) {
     const meeting = await db.meeting.findFirst({
       where: { roomId, streamCallId },
     });
-    if (!meeting) return NextResponse.json({ message: "Meeting not found." }, { status: 404 });
-
-    if (meeting.createdById !== profile.id && room.admin !== profile.id) {
-      return NextResponse.json({ message: "Only the meeting host or room admin can end this meeting." }, { status: 403 });
+    if (!meeting) {
+      return NextResponse.json(
+        { message: "Meeting not found." },
+        { status: 404, headers: NO_STORE_HEADERS }
+      );
     }
 
-    const updated = await db.meeting.update({
-      where: { id: meeting.id },
-      data: { endedAt: new Date() },
-    });
-    return NextResponse.json({ meeting: updated });
+    if (meeting.createdById !== profile.id && room.admin !== profile.id) {
+      return NextResponse.json(
+        { message: "Only the meeting host or room admin can end this meeting." },
+        { status: 403, headers: NO_STORE_HEADERS }
+      );
+    }
+
+    // Commit endedAt in DB first so any client refetching on Stream's `call.ended` event sees endedAt immediately
+    const updated = meeting.endedAt
+      ? await db.meeting.findUnique({
+          where: { id: meeting.id },
+          include: { createdBy: { select: creatorSelect } },
+        })
+      : await db.meeting.update({
+          where: { id: meeting.id },
+          data: { endedAt: new Date() },
+          include: { createdBy: { select: creatorSelect } },
+        });
+
+    // Also terminate the live Stream call server-side so all participants receive `call.ended` immediately
+    const streamClient = getStreamServerClient();
+    if (streamClient) {
+      await streamClient.video
+        .call("default", streamCallId)
+        .endCall()
+        .catch((err) => {
+          // Ignore if already ended on Stream
+          console.warn("[MEETING_PATCH_STREAM_END]", err?.message || err);
+        });
+    }
+
+    return NextResponse.json({ meeting: updated }, { headers: NO_STORE_HEADERS });
   } catch (error) {
     console.error("[MEETING_PATCH]", error);
-    return NextResponse.json({ message: "Could not update meeting state." }, { status: 500 });
+    return NextResponse.json(
+      { message: "Could not update meeting state." },
+      { status: 500, headers: NO_STORE_HEADERS }
+    );
   }
 }

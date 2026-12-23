@@ -1,15 +1,16 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   CallControls,
   CallParticipantsList,
   CallingState,
   PaginatedGridLayout,
   SpeakerLayout,
+  useCall,
   useCallStateHooks,
 } from "@stream-io/video-react-sdk";
-import { Copy, LayoutList, Users } from "lucide-react";
+import { Check, Copy, LayoutList, Share2, Users } from "lucide-react";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -19,24 +20,89 @@ import {
 } from "./ui/dropdown-menu";
 import Loader from "./Loader";
 import EndCallButton from "./end-call-button";
+import { meetingRecordType } from "./data-for-lists/data-list";
 import { cn } from "@/lib/utils";
 import { toast } from "./ui/use-toast";
+import { useRoomMeetings } from "@/providers/room-meetings-provider";
+import { copyTextToClipboard, shareOrCopyMeetingLink } from "@/lib/share-meeting";
 
 type CallLayoutType = "grid" | "speaker-left" | "speaker-right";
 
 export interface MeetingProps {
   roomId: string;
   link: string;
+  meetingTitle?: string;
+  meetingRecord?: meetingRecordType | null;
   onleave: boolean;
   setOnLeave: (onleave: boolean) => void;
 }
 
-const MeetingRoom = ({ roomId, link, onleave, setOnLeave }: MeetingProps) => {
+const MeetingRoom = ({
+  roomId,
+  link,
+  meetingTitle,
+  meetingRecord,
+  onleave,
+  setOnLeave,
+}: MeetingProps) => {
+  const call = useCall();
+  const { refreshMeetings, endingCallId } = useRoomMeetings();
   const [layout, setLayout] = useState<CallLayoutType>("speaker-left");
   const [showParticipants, setShowParticipants] = useState(false);
+  const [copied, setCopied] = useState(false);
 
-  const { useCallCallingState } = useCallStateHooks();
+  const { useCallCallingState, useCallEndedAt } = useCallStateHooks();
   const callingState = useCallCallingState();
+  const callEndedAt = useCallEndedAt();
+  const hasJoinedOnceRef = useRef(false);
+  const hasExitedRef = useRef(false);
+  const isEndingLocallyRef = useRef(false);
+
+  useEffect(() => {
+    isEndingLocallyRef.current = Boolean(call && endingCallId === call.id);
+  }, [call, endingCallId]);
+
+  useEffect(() => {
+    if (callingState === CallingState.JOINED) {
+      hasJoinedOnceRef.current = true;
+    } else if (
+      hasJoinedOnceRef.current &&
+      !hasExitedRef.current &&
+      (callingState === CallingState.LEFT || callingState === CallingState.IDLE)
+    ) {
+      hasExitedRef.current = true;
+      void refreshMeetings({ silent: true });
+      setOnLeave(true);
+    }
+  }, [callingState, refreshMeetings, setOnLeave]);
+
+  // Listen for remote host ending the call so all connected devices exit cleanly instead of hanging
+  useEffect(() => {
+    if (!call) return;
+    const unsubscribe = call.on("call.ended", () => {
+      if (hasExitedRef.current) return;
+      hasExitedRef.current = true;
+      if (!isEndingLocallyRef.current) {
+        toast({ title: "The host ended this meeting." });
+      }
+      void refreshMeetings({ silent: true });
+      setOnLeave(true);
+    });
+    return () => {
+      unsubscribe();
+    };
+  }, [call, refreshMeetings, setOnLeave]);
+
+  useEffect(() => {
+    if (callEndedAt && !hasExitedRef.current) {
+      hasExitedRef.current = true;
+      if (!isEndingLocallyRef.current) {
+        toast({ title: "This meeting has ended." });
+      }
+      void refreshMeetings({ silent: true });
+      setOnLeave(true);
+    }
+  }, [callEndedAt, refreshMeetings, setOnLeave]);
 
   if (callingState !== CallingState.JOINED) return <Loader />;
 
@@ -53,17 +119,47 @@ const MeetingRoom = ({ roomId, link, onleave, setOnLeave }: MeetingProps) => {
 
   return (
     <section className="relative flex h-[calc(100vh-5rem)] w-full flex-col justify-between overflow-hidden pt-4 text-white">
-      <div className="mx-auto flex items-center gap-3 rounded-full bg-dark-1/90 px-4 py-2 text-xs sm:text-sm">
-        <span className="max-w-[240px] truncate text-slate-300 sm:max-w-md">{link}</span>
+      <div className="mx-auto flex max-w-[92vw] items-center gap-2.5 rounded-full bg-dark-1/90 px-4 py-2 text-xs sm:text-sm">
+        <span className="max-w-[190px] truncate text-slate-300 sm:max-w-md">{link}</span>
         <button
           type="button"
-          onClick={() => {
-            void navigator.clipboard.writeText(link);
-            toast({ description: "Meeting link copied." });
+          onClick={async () => {
+            const ok = await copyTextToClipboard(link);
+            if (ok) {
+              setCopied(true);
+              window.setTimeout(() => setCopied(false), 1600);
+              toast({ description: "Meeting link copied." });
+            }
           }}
-          className="inline-flex items-center gap-1 rounded-full bg-sky-400/20 px-2.5 py-1 text-xs font-medium text-sky-300 hover:bg-sky-400/30"
+          className="inline-flex shrink-0 items-center gap-1 rounded-full bg-sky-400/20 px-2.5 py-1 text-xs font-medium text-sky-300 hover:bg-sky-400/30"
         >
-          <Copy size={13} /> Copy
+          {copied ? (
+            <>
+              <Check size={13} className="text-emerald-300" /> Copied
+            </>
+          ) : (
+            <>
+              <Copy size={13} /> Copy
+            </>
+          )}
+        </button>
+        <button
+          type="button"
+          onClick={async () => {
+            const outcome = await shareOrCopyMeetingLink({
+              title: meetingTitle || "Confo Meeting",
+              url: link,
+            });
+            if (outcome === "shared") toast({ description: "Meeting link shared." });
+            else if (outcome === "copied") {
+              setCopied(true);
+              window.setTimeout(() => setCopied(false), 1600);
+              toast({ description: "Meeting link copied." });
+            }
+          }}
+          className="inline-flex shrink-0 items-center gap-1 rounded-full bg-white/10 px-2.5 py-1 text-xs font-medium text-white hover:bg-white/20"
+        >
+          <Share2 size={13} /> Share
         </button>
       </div>
 
@@ -79,7 +175,7 @@ const MeetingRoom = ({ roomId, link, onleave, setOnLeave }: MeetingProps) => {
       </div>
 
       <div className="fixed bottom-3 left-0 flex w-full flex-wrap items-center justify-center gap-4 px-4">
-        <CallControls onLeave={() => setOnLeave(!onleave)} />
+        <CallControls onLeave={() => setOnLeave(true)} />
 
         <DropdownMenu>
           <div className="flex items-center">
@@ -114,7 +210,12 @@ const MeetingRoom = ({ roomId, link, onleave, setOnLeave }: MeetingProps) => {
           <Users size={20} className="text-white" />
         </button>
 
-        <EndCallButton roomId={roomId} onleave={onleave} setOnLeave={setOnLeave} />
+        <EndCallButton
+          roomId={roomId}
+          meetingRecord={meetingRecord}
+          onleave={onleave}
+          setOnLeave={setOnLeave}
+        />
       </div>
     </section>
   );

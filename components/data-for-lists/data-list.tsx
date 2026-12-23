@@ -20,6 +20,13 @@ export type roomType = {
   updatedAt?: Date;
 };
 
+export type meetingCreatorType = {
+  id: string;
+  name: string | null;
+  email: string;
+  image: string | null;
+};
+
 export type meetingRecordType = {
   id: string;
   streamCallId: string;
@@ -29,6 +36,11 @@ export type meetingRecordType = {
   description: string | null;
   startsAt: string;
   endedAt: string | null;
+  createdBy?: meetingCreatorType | null;
+  room?: {
+    id: string;
+    name: string;
+  };
 };
 
 export interface HomeCardProps {
@@ -46,7 +58,12 @@ export interface MeetingCardProps {
   date: string;
   icon: string;
   subtitle?: string;
+  hostName?: string;
   isPreviousMeeting?: boolean;
+  isOngoingMeeting?: boolean;
+  canEndMeeting?: boolean;
+  isEndingMeeting?: boolean;
+  onEndMeeting?: () => void;
   buttonIcon1?: string;
   buttonText?: string;
   handleClick: () => void;
@@ -64,4 +81,5 @@ export interface MeetingModalProps {
   buttonDisabled?: boolean;
   image?: string;
   buttonIcon?: string;
+  hidePrimaryButton?: boolean;
 }
