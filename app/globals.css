@@ -60,14 +60,91 @@ input:-webkit-autofill:focus {
 
 .str-video__participant-list {
   background-color: #15181d;
-  padding: 10px;
-  border-radius: 10px;
+  padding: 12px;
+  border-radius: 14px;
   color: white;
   height: 100%;
+  width: 100%;
 }
 
 .str-video__call-controls__button {
-  height: 40px;
+  height: 42px;
+}
+
+/* Responsive Waiting Room VideoPreview on mobile phones */
+.str-video__video-preview-container {
+  width: 100% !important;
+  max-width: 100% !important;
+}
+
+/* ======== Adaptive Phone / Mobile Grid Layout ======== */
+.confo-mobile-grid .str-video__participant-view {
+  aspect-ratio: auto !important;
+  width: 100% !important;
+  height: 100% !important;
+  max-width: none !important;
+  max-height: none !important;
+  border-radius: 16px;
+  background-color: #15181d;
+}
+
+.confo-mobile-grid .str-video__participant-view .str-video__video {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.confo-mobile-grid--screenshare .str-video__participant-view .str-video__video {
+  object-fit: contain !important;
+  background-color: #090b0e;
+}
+
+.confo-mobile-grid .str-video__participant-view--speaking {
+  outline: none !important;
+  box-shadow: inset 0 0 0 2px #38bdf8;
+}
+
+.confo-mobile-grid .str-video__participant-view .str-video__participant-details {
+  left: 8px;
+  bottom: 8px;
+  max-width: calc(100% - 44px);
+  border-radius: 9999px;
+  padding: 1px 6px;
+  background-color: rgba(12, 14, 17, 0.72);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+}
+
+.confo-mobile-grid .str-video__participant-view .str-video__participant-details .str-video__participant-details__name {
+  font-size: 12px;
+  padding: 2px 4px;
+  max-width: 140px;
+}
+
+.confo-mobile-grid .str-video__video-placeholder {
+  width: 100%;
+  height: 100%;
+  border-radius: 16px;
+  background: radial-gradient(circle at 50% 35%, #232a34 0%, #14171c 100%);
+}
+
+/* Compact mobile control dock styling */
+.confo-mobile-dock .str-video__composite-button__button-group {
+  background-color: #1e2228;
+  border-radius: 9999px;
+}
+
+.confo-mobile-dock .str-video__call-controls__button {
+  width: 44px;
+  height: 44px;
+  border-radius: 9999px;
+}
+
+@media (max-width: 767px) {
+  /* Hide secondary dropdown caret next to mic/cam on narrow phones to keep dock single-row & clean */
+  .confo-mobile-dock .str-video__composite-button__menu {
+    display: none;
+  }
 }
 
 .glassmorphism {
