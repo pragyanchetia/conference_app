@@ -10,11 +10,12 @@ import { useRoomMeetings } from "@/providers/room-meetings-provider";
 export interface EndCallProps {
   roomId: string;
   meetingRecord?: meetingRecordType | null;
+  onHostExitAndEnd?: (toastMessage?: string) => Promise<void>;
   onleave: boolean;
   setOnLeave: (onleave: boolean) => void;
 }
 
-const EndCallButton = ({ meetingRecord, setOnLeave }: EndCallProps) => {
+const EndCallButton = ({ meetingRecord, onHostExitAndEnd, setOnLeave }: EndCallProps) => {
   const call = useCall();
   const { roomAdminId, endMeeting } = useRoomMeetings();
   const [isEnding, setIsEnding] = useState(false);
@@ -40,7 +41,10 @@ const EndCallButton = ({ meetingRecord, setOnLeave }: EndCallProps) => {
     if (isEnding) return;
     setIsEnding(true);
     try {
-      // Update DB endedAt first and terminate Stream call server-side so all devices sync cleanly
+      if (isMeetingHost && onHostExitAndEnd) {
+        await onHostExitAndEnd("Meeting ended for everyone");
+        return;
+      }
       const ok = await endMeeting(call.id);
       if (!ok) {
         setIsEnding(false);

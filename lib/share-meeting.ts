@@ -45,6 +45,24 @@ export function buildMeetingUrl(roomId: string, streamCallId: string): string {
   return `${window.location.origin}${path}`;
 }
 
+/**
+ * Sends a PATCH request with `keepalive: true` so the browser completes the request
+ * even if triggered during tab close (`pagehide`) or route navigation unmount.
+ */
+export function endMeetingKeepalive(roomId: string, streamCallId: string): Promise<Response> {
+  broadcastRoomSync({
+    type: "meeting-ended",
+    roomId,
+    streamCallId,
+  });
+  return fetch("/api/meeting", {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ roomId, streamCallId }),
+    keepalive: true,
+  });
+}
+
 export async function copyTextToClipboard(text: string): Promise<boolean> {
   if (typeof window === "undefined" || !text) return false;
   try {

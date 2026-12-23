@@ -17,7 +17,16 @@ import useUser from "@/hooks/useUser";
 import { meetingRecordType } from "@/components/data-for-lists/data-list";
 import { ToastAction } from "@/components/ui/toast";
 import { toast } from "@/components/ui/use-toast";
-import { broadcastRoomSync, subscribeRoomSync } from "@/lib/share-meeting";
+import {
+  broadcastRoomSync,
+  endMeetingKeepalive,
+  subscribeRoomSync,
+} from "@/lib/share-meeting";
+
+interface EndMeetingOptions {
+  keepalive?: boolean;
+  silentError?: boolean;
+}
 
 interface RoomMeetingsContextValue {
   roomId: string;
@@ -30,7 +39,7 @@ interface RoomMeetingsContextValue {
   endingCallId: string | null;
   refreshMeetings: (options?: { silent?: boolean }) => Promise<void>;
   upsertLocalMeeting: (meeting: meetingRecordType) => void;
-  endMeeting: (streamCallId: string) => Promise<boolean>;
+  endMeeting: (streamCallId: string, options?: EndMeetingOptions) => Promise<boolean>;
   canManageMeeting: (meeting: meetingRecordType) => boolean;
 }
 
@@ -275,20 +284,48 @@ export const RoomMeetingsProvider = ({
   );
 
   const endMeeting = useCallback(
-    async (streamCallId: string): Promise<boolean> => {
+    async (streamCallId: string, options?: EndMeetingOptions): Promise<boolean> => {
       if (!roomId || !streamCallId) return false;
       setEndingCallId(streamCallId);
+
+      const optimisticEndedAt = new Date().toISOString();
+      let previousEndedAt: string | null | undefined;
+
+      // Optimistically mark endedAt immediately so Ongoing/Home/Previous update with zero lag
+      setMeetings((prev) =>
+        prev.map((m) => {
+          if (m.streamCallId === streamCallId) {
+            previousEndedAt = m.endedAt;
+            return m.endedAt ? m : { ...m, endedAt: optimisticEndedAt };
+          }
+          return m;
+        })
+      );
+
       try {
+        if (options?.keepalive) {
+          const res = await endMeetingKeepalive(roomId, streamCallId);
+          if (!res.ok) throw new Error("Failed to end meeting");
+          const data = (await res.json().catch(() => null)) as
+            | { meeting?: meetingRecordType }
+            | null;
+          if (data?.meeting) {
+            setMeetings((prev) =>
+              prev.map((m) => (m.streamCallId === streamCallId ? data.meeting! : m))
+            );
+          }
+          return true;
+        }
+
         const res = await axios.patch<{ meeting: meetingRecordType }>("/api/meeting", {
           roomId,
           streamCallId,
         });
         const updated = res.data.meeting;
-        const fallbackEndedAt = new Date().toISOString();
         setMeetings((prev) =>
           prev.map((m) =>
             m.streamCallId === streamCallId
-              ? updated || { ...m, endedAt: fallbackEndedAt }
+              ? updated || { ...m, endedAt: optimisticEndedAt }
               : m
           )
         );
@@ -299,9 +336,19 @@ export const RoomMeetingsProvider = ({
         });
         return true;
       } catch (error: any) {
-        toast({
-          title: error?.response?.data?.message || "Could not end the meeting.",
-        });
+        // Roll back optimistic endedAt if server rejected the update
+        if (previousEndedAt === null) {
+          setMeetings((prev) =>
+            prev.map((m) =>
+              m.streamCallId === streamCallId ? { ...m, endedAt: null } : m
+            )
+          );
+        }
+        if (!options?.silentError) {
+          toast({
+            title: error?.response?.data?.message || "Could not end the meeting.",
+          });
+        }
         return false;
       } finally {
         setEndingCallId((curr) => (curr === streamCallId ? null : curr));

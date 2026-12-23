@@ -33,6 +33,8 @@ export interface MeetingProps {
   link: string;
   meetingTitle?: string;
   meetingRecord?: meetingRecordType | null;
+  isMeetingHost: boolean;
+  onHostExitAndEnd: (toastMessage?: string) => Promise<void>;
   onleave: boolean;
   setOnLeave: (onleave: boolean) => void;
 }
@@ -42,6 +44,8 @@ const MeetingRoom = ({
   link,
   meetingTitle,
   meetingRecord,
+  isMeetingHost,
+  onHostExitAndEnd,
   onleave,
   setOnLeave,
 }: MeetingProps) => {
@@ -71,10 +75,15 @@ const MeetingRoom = ({
       (callingState === CallingState.LEFT || callingState === CallingState.IDLE)
     ) {
       hasExitedRef.current = true;
-      void refreshMeetings({ silent: true });
-      setOnLeave(true);
+      if (isMeetingHost) {
+        isEndingLocallyRef.current = true;
+        void onHostExitAndEnd("You left — meeting ended for everyone.");
+      } else {
+        void refreshMeetings({ silent: true });
+        setOnLeave(true);
+      }
     }
-  }, [callingState, refreshMeetings, setOnLeave]);
+  }, [callingState, isMeetingHost, onHostExitAndEnd, refreshMeetings, setOnLeave]);
 
   // Listen for remote host ending the call so all connected devices exit cleanly instead of hanging
   useEffect(() => {
@@ -82,7 +91,7 @@ const MeetingRoom = ({
     const unsubscribe = call.on("call.ended", () => {
       if (hasExitedRef.current) return;
       hasExitedRef.current = true;
-      if (!isEndingLocallyRef.current) {
+      if (!isEndingLocallyRef.current && !isMeetingHost) {
         toast({ title: "The host ended this meeting." });
       }
       void refreshMeetings({ silent: true });
@@ -91,18 +100,18 @@ const MeetingRoom = ({
     return () => {
       unsubscribe();
     };
-  }, [call, refreshMeetings, setOnLeave]);
+  }, [call, isMeetingHost, refreshMeetings, setOnLeave]);
 
   useEffect(() => {
     if (callEndedAt && !hasExitedRef.current) {
       hasExitedRef.current = true;
-      if (!isEndingLocallyRef.current) {
+      if (!isEndingLocallyRef.current && !isMeetingHost) {
         toast({ title: "This meeting has ended." });
       }
       void refreshMeetings({ silent: true });
       setOnLeave(true);
     }
-  }, [callEndedAt, refreshMeetings, setOnLeave]);
+  }, [callEndedAt, isMeetingHost, refreshMeetings, setOnLeave]);
 
   if (callingState !== CallingState.JOINED) return <Loader />;
 
@@ -175,7 +184,17 @@ const MeetingRoom = ({
       </div>
 
       <div className="fixed bottom-3 left-0 flex w-full flex-wrap items-center justify-center gap-4 px-4">
-        <CallControls onLeave={() => setOnLeave(true)} />
+        <CallControls
+          onLeave={() => {
+            hasExitedRef.current = true;
+            if (isMeetingHost) {
+              isEndingLocallyRef.current = true;
+              void onHostExitAndEnd("You left — meeting ended for everyone.");
+            } else {
+              setOnLeave(true);
+            }
+          }}
+        />
 
         <DropdownMenu>
           <div className="flex items-center">
@@ -213,6 +232,7 @@ const MeetingRoom = ({
         <EndCallButton
           roomId={roomId}
           meetingRecord={meetingRecord}
+          onHostExitAndEnd={onHostExitAndEnd}
           onleave={onleave}
           setOnLeave={setOnLeave}
         />
