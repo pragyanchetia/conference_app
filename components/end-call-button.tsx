@@ -1,22 +1,22 @@
-'use client';
+"use client";
 
-import { useCall, useCallStateHooks } from '@stream-io/video-react-sdk';
+import axios from "axios";
+import { useCall, useCallStateHooks } from "@stream-io/video-react-sdk";
+import { Button } from "./ui/button";
+import { toast } from "./ui/use-toast";
 
-import { Button } from './ui/button';  
-import { toast } from './ui/use-toast';
-
-export interface MeetingProps { 
-  onleave: boolean, 
+export interface EndCallProps {
+  roomId: string;
+  onleave: boolean;
   setOnLeave: (onleave: boolean) => void;
 }
 
-const EndCallButton = ({ onleave, setOnLeave}: MeetingProps) => {
-  const call = useCall(); 
+const EndCallButton = ({ roomId, onleave, setOnLeave }: EndCallProps) => {
+  const call = useCall();
 
-  if (!call)
-    throw new Error(
-      'useStreamCall must be used within a StreamCall component.',
-    );
+  if (!call) {
+    throw new Error("useStreamCall must be used within a StreamCall component.");
+  }
 
   const { useLocalParticipant } = useCallStateHooks();
   const localParticipant = useLocalParticipant();
@@ -28,14 +28,22 @@ const EndCallButton = ({ onleave, setOnLeave}: MeetingProps) => {
 
   if (!isMeetingOwner) return null;
 
-  const endCall = async () => { 
-    await call.endCall(); 
-    setOnLeave(!onleave);
-    toast({ title: 'Meeting Ended'})
+  const endCall = async () => {
+    try {
+      await call.endCall();
+      await axios
+        .patch("/api/meeting", { roomId, streamCallId: call.id })
+        .catch(() => undefined);
+      setOnLeave(!onleave);
+      toast({ title: "Meeting ended for everyone" });
+    } catch (error) {
+      console.error("Could not end call:", error);
+      toast({ title: "Could not end call. Please try again." });
+    }
   };
 
   return (
-    <Button onClick={endCall} className="bg-red-500">
+    <Button onClick={endCall} className="bg-red-600 text-white hover:bg-red-700">
       End call for everyone
     </Button>
   );

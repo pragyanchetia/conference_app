@@ -1,59 +1,38 @@
-import { signIn } from "@/auth"
-import LoginForm from "@/components/forms/login-form"
-import { Button } from "@/components/ui/button"
-
-import {
-    Card,
-    CardContent,
-    CardDescription,
-    CardFooter,
-    CardHeader,
-    CardTitle,
-  } from "@/components/ui/card" 
-  
-import Link from "next/link";
 import { Suspense } from "react";
+import Link from "next/link";
+import LoginForm from "@/components/forms/login-form";
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardFooter,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card";
 
 const Page = () => {
- 
-  return (
-    <div className="flex-center h-dvh text-white">
-        <Card>
-            <CardHeader>
-                <CardTitle>Login</CardTitle>
-                <CardDescription>Enter Your Credentials</CardDescription>
-            </CardHeader>
-            <CardContent className="text-dark-3">
-                <Suspense
-                    fallback={
-                        <div className="flex min-h-24 items-center justify-center text-sm text-slate-400">
-                            Loading login form...
-                        </div>
-                    }
-                >
-                    <LoginForm />
-                </Suspense>
-            </CardContent>
-            <CardFooter className="flex flex-col space-y-3">
-                {process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET && <span>Or</span>}
-                {process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET && (
-                    <form action={async () => {
-                        "use server";
-                        await signIn("google", { callbackUrl: "/" });
-                    }}>
-                        <Button type="submit" className="text-dark-3 bg-sky-400 hover:bg-sky-600">Login with Google</Button>
-                    </form>
-                )}
+  const showGoogle = Boolean(process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET);
 
-                <Link href={"/signup"} className="pt-4 hover:text-gray-300">
-                    Don&apos;t have an account? Sign up
-                </Link>
-            </CardFooter>
-        </Card> 
+  return (
+    <div className="flex min-h-[calc(100vh-5rem)] items-center justify-center px-4 py-10 text-white">
+      <Card className="w-full max-w-md border-white/10 bg-dark-2 text-white shadow-xl">
+        <CardHeader>
+          <CardTitle>Login</CardTitle>
+          <CardDescription className="text-slate-400">Enter your credentials to access your rooms</CardDescription>
+        </CardHeader>
+        <CardContent>
+          <Suspense fallback={<div className="h-40 animate-pulse rounded-md bg-dark-3" />}>
+            <LoginForm showGoogle={showGoogle} />
+          </Suspense>
+        </CardContent>
+        <CardFooter className="flex justify-center">
+          <Link href="/signup" className="text-sm text-slate-300 hover:text-white">
+            Don&apos;t have an account? Sign up
+          </Link>
+        </CardFooter>
+      </Card>
     </div>
-  )
-}
+  );
+};
 
 export default Page;
-
-  

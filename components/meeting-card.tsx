@@ -1,10 +1,7 @@
 "use client";
 
 import Image from "next/image";
-
-import { cn } from "@/lib/utils";
 import { Button } from "./ui/button";
-import { avatarImages } from "@/constants";
 import { useToast } from "./ui/use-toast";
 import { MeetingCardProps } from "./data-for-lists/data-list";
 
@@ -12,6 +9,7 @@ const MeetingCard = ({
   icon,
   title,
   date,
+  subtitle,
   isPreviousMeeting,
   buttonIcon1,
   handleClick,
@@ -21,57 +19,41 @@ const MeetingCard = ({
   const { toast } = useToast();
 
   return (
-    <section className="flex min-h-[230px] min-w-0 w-full flex-col justify-between gap-7 rounded-2xl border border-white/5 bg-dark-1 p-5 shadow-sm sm:p-6 lg:p-7 xl:max-w-[568px]">
-      <article className="flex flex-col gap-5">
-        <Image src={icon} alt="upcoming" width={28} height={28} />
-        <div className="flex min-w-0 justify-between">
-          <div className="flex min-w-0 flex-col gap-2">
-            <h2 className="break-words text-lg font-bold leading-snug sm:text-xl lg:text-2xl" style={{ overflowWrap: "anywhere" }}>{title}</h2>
-            <p className="break-words text-sm leading-relaxed text-slate-300 sm:text-base" style={{ overflowWrap: "anywhere" }}>{date}</p>
-          </div>
+    <section className="flex min-h-[210px] w-full flex-col justify-between rounded-[14px] border border-white/5 bg-dark-1 px-5 py-6">
+      <article className="flex flex-col gap-4">
+        <Image src={icon} alt="meeting status" width={26} height={26} />
+        <div className="flex flex-col gap-1.5">
+          <h2 className="line-clamp-1 text-xl font-bold text-white">{title}</h2>
+          <p className="text-sm text-slate-300">{date}</p>
+          {subtitle && <p className="line-clamp-2 text-xs text-slate-400">{subtitle}</p>}
         </div>
       </article>
-      <article className={cn("relative flex flex-wrap items-center justify-between gap-4", {})}>
-        <div className="relative flex w-full max-sm:hidden">
-          {avatarImages.map((img, index) => (
-            <Image
-              key={index}
-              src={img}
-              alt="attendees"
-              width={40}
-              height={40}
-              className={cn("rounded-full", { absolute: index > 0 })}
-              style={{ top: 0, left: index * 28 }}
-            />
-          ))}
-          <div className="flex-center absolute left-[136px] size-10 rounded-full border-[5px] border-dark-3 bg-dark-4">
-            +5
-          </div>
-        </div>
+      <article className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-white/5 pt-4">
+        <span className="text-xs font-medium uppercase tracking-wide text-slate-400">
+          {isPreviousMeeting ? "Completed session" : "Room members invited"}
+        </span>
         {!isPreviousMeeting && (
-          <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row">
-            <Button onClick={handleClick} className="min-h-11 w-full rounded-lg bg-blue-1 px-4 sm:w-auto sm:px-5">
+          <div className="flex gap-2">
+            <Button onClick={handleClick} className="rounded bg-blue-1 px-5 text-white hover:bg-blue-600">
               {buttonIcon1 && (
-                <Image src={buttonIcon1} alt="feature" width={20} height={20} />
+                <Image src={buttonIcon1} alt="" width={18} height={18} className="mr-1.5" />
               )}
-              &nbsp; {buttonText}
+              {buttonText}
             </Button>
             <Button
+              type="button"
               onClick={() => {
-                navigator.clipboard.writeText(link);
-                toast({
-                  title: "Link Copied",
-                });
+                const fullUrl =
+                  link.startsWith("http://") || link.startsWith("https://")
+                    ? link
+                    : `${window.location.origin}${link}`;
+                void navigator.clipboard.writeText(fullUrl);
+                toast({ title: "Link copied to clipboard" });
               }}
-              className="min-h-11 w-full bg-dark-4 px-4 sm:w-auto sm:px-5"
+              className="bg-dark-3 px-4 text-white hover:bg-dark-4"
             >
-              <Image
-                src="/icons/copy.svg"
-                alt="feature"
-                width={20}
-                height={20}
-              />
-              &nbsp; Copy Link
+              <Image src="/icons/copy.svg" alt="" width={18} height={18} className="mr-1.5" />
+              Copy Link
             </Button>
           </div>
         )}

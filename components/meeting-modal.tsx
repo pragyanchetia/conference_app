@@ -1,12 +1,8 @@
-
 import {
   Dialog,
   DialogContent,
-  DialogDescription,
-  DialogHeader,
   DialogTitle,
-  DialogTrigger,
-} from "@/components/ui/dialog"
+} from "@/components/ui/dialog";
 import Image from "next/image";
 import { cn } from "@/lib/utils";
 import { Button } from "./ui/button";
@@ -20,40 +16,38 @@ const MeetingModal = ({
   children,
   handleClick,
   buttonText,
+  buttonDisabled,
   image,
-  buttonIcon
+  buttonIcon,
 }: MeetingModalProps) => {
   return (
     <Dialog open={isOpen} onOpenChange={onClose}>
-      <DialogContent className="flex w-full max-w-[520px] flex-col gap-6 border-none bg-dark-1 px-6 py-9 text-white">
+      <DialogContent className="flex w-full max-w-[520px] flex-col gap-6 border border-white/10 bg-dark-1 px-6 py-9 text-white">
         <div className="flex flex-col gap-6">
           {image && (
             <div className="flex justify-center">
-              <Image
-                src={image}
-                alt={"image"}
-                width={72}
-                height={72}
-              />
+              <Image src={image} alt="status icon" width={72} height={72} />
             </div>
           )}
-          <h1 className={cn('text-3xl font-bold leading-[42px]', className)}>{title}</h1>
+          <DialogTitle className={cn("text-2xl font-bold leading-snug text-white", className)}>
+            {title}
+          </DialogTitle>
 
           {children}
-          <Button className="bg-blue-1 focus-visible:ring-0 focus-visible:ring-offset-0" onClick={handleClick}>
-              {buttonIcon && (
-                <div>
-                  <Image src={buttonIcon} alt="button icon" width={13} height={13} />
-                </div>
-              )} &nbsp;
-              {buttonText || 'Schedule Meeting'}
+          <Button
+            disabled={buttonDisabled}
+            className="bg-blue-1 text-white hover:bg-blue-600 focus-visible:ring-0 focus-visible:ring-offset-0"
+            onClick={handleClick}
+          >
+            {buttonIcon && (
+              <Image src={buttonIcon} alt="button icon" width={14} height={14} className="mr-2" />
+            )}
+            {buttonText || "Schedule Meeting"}
           </Button>
-
         </div>
       </DialogContent>
     </Dialog>
+  );
+};
 
-  )
-}
-
-export default MeetingModal
+export default MeetingModal;
