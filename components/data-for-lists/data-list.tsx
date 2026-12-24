@@ -5,6 +5,7 @@ export type userType = {
   name: string | null;
   email: string;
   image: string | null;
+  hasInviteAccess?: boolean;
   createdAt?: Date;
   updatedAt?: Date;
 };
@@ -15,6 +16,7 @@ export type roomType = {
   description: string | null;
   inviteCode: string | null;
   admin: string | null;
+  hasInviteAccess?: boolean;
   memberCount?: number;
   createdAt?: Date;
   updatedAt?: Date;

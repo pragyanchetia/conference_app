@@ -1,10 +1,13 @@
 "use client";
 
 import { CallRecording, useStreamVideoClient } from "@stream-io/video-react-sdk";
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useRoomMeetings } from "@/providers/room-meetings-provider";
 
-export const useGetCalls = (mode: "ongoing" | "upcoming" | "ended" | "recordings") => {
+export const useGetCalls = (
+  mode: "ongoing" | "upcoming" | "ended" | "recordings",
+  reloadTrigger = 0
+) => {
   const {
     meetings,
     ongoingCalls,
@@ -12,12 +15,14 @@ export const useGetCalls = (mode: "ongoing" | "upcoming" | "ended" | "recordings
     endedCalls,
     isLoading: isMeetingsLoading,
     endingCallId,
+    refreshMeetings,
     endMeeting,
     canManageMeeting,
   } = useRoomMeetings();
 
   const [callRecordings, setCallRecordings] = useState<CallRecording[]>([]);
   const [isRecordingsLoading, setIsRecordingsLoading] = useState(mode === "recordings");
+  const [recordingsReloadNonce, setRecordingsReloadNonce] = useState(0);
   const client = useStreamVideoClient();
 
   // Stable key of candidate call IDs so background meeting polls don't re-hammer Stream recordings API
@@ -82,10 +87,20 @@ export const useGetCalls = (mode: "ongoing" | "upcoming" | "ended" | "recordings
     return () => {
       cancelled = true;
     };
-  }, [client, isMeetingsLoading, mode, recordingCandidateIdsKey]);
+  }, [client, isMeetingsLoading, mode, recordingCandidateIdsKey, recordingsReloadNonce, reloadTrigger]);
+
+  const refreshCalls = useCallback(async () => {
+    await refreshMeetings({ silent: true });
+    if (mode === "recordings") {
+      setRecordingsReloadNonce((n) => n + 1);
+    }
+  }, [mode, refreshMeetings]);
 
   const isLoading =
-    mode === "recordings" ? isMeetingsLoading || isRecordingsLoading : isMeetingsLoading;
+    mode === "recordings"
+      ? isMeetingsLoading ||
+        (isRecordingsLoading && recordingsReloadNonce === 0 && reloadTrigger === 0)
+      : isMeetingsLoading;
 
   return {
     ongoingCalls,
@@ -94,6 +109,7 @@ export const useGetCalls = (mode: "ongoing" | "upcoming" | "ended" | "recordings
     callRecordings,
     isLoading,
     endingCallId,
+    refreshCalls,
     endMeeting,
     canManageMeeting,
   };

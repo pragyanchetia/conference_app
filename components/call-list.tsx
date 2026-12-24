@@ -9,8 +9,10 @@ import { toast } from "./ui/use-toast";
 
 const CallList = ({
   type,
+  reloadTrigger = 0,
 }: {
   type: "ongoing" | "upcoming" | "ended" | "recordings";
+  reloadTrigger?: number;
 }) => {
   const {
     ongoingCalls,
@@ -21,7 +23,7 @@ const CallList = ({
     endingCallId,
     endMeeting,
     canManageMeeting,
-  } = useGetCalls(type);
+  } = useGetCalls(type, reloadTrigger);
   const router = useRouter();
   const params = useParams();
   const roomId = Array.isArray(params.id) ? params.id[0] : String(params.id ?? "");

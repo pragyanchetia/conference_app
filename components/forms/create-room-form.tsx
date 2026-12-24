@@ -16,6 +16,7 @@ import {
 import { Button } from "../ui/button";
 import { toast } from "../ui/use-toast";
 import { Input } from "../ui/input";
+import { broadcastDataSync } from "@/lib/share-meeting";
 
 const formSchema = z.object({
   name: z
@@ -48,6 +49,7 @@ const CreateRoomForm = () => {
       await axios.post("/api/room", values);
       toast({ description: "Room created." });
       form.reset();
+      broadcastDataSync({ type: "rooms-changed" });
       router.refresh();
     } catch (error: any) {
       toast({ description: error?.response?.data?.message || "Could not create the room." });

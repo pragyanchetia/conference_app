@@ -2,6 +2,7 @@ import "server-only";
 
 import { auth } from "@/auth";
 import { db } from "@/lib/db";
+import { getApprovedInviteRoomIds } from "@/lib/invite-access";
 
 export const currentRooms = async () => {
   const session = await auth();
@@ -23,14 +24,21 @@ export const currentRooms = async () => {
     orderBy: { createdAt: "desc" },
   });
 
-  return rooms.map((room) => ({
-    id: room.id,
-    name: room.name,
-    description: room.description,
-    inviteCode: room.admin === userId ? room.inviteCode : null,
-    admin: room.admin,
-    memberCount: room._count.user,
-    createdAt: room.createdAt,
-    updatedAt: room.updatedAt,
-  }));
+  const nonAdminRoomIds = rooms.filter((r) => r.admin !== userId).map((r) => r.id);
+  const approvedRoomIds = await getApprovedInviteRoomIds(userId, nonAdminRoomIds);
+
+  return rooms.map((room) => {
+    const canViewInvite = room.admin === userId || approvedRoomIds.has(room.id);
+    return {
+      id: room.id,
+      name: room.name,
+      description: room.description,
+      inviteCode: canViewInvite ? room.inviteCode : null,
+      hasInviteAccess: canViewInvite,
+      admin: room.admin,
+      memberCount: room._count.user,
+      createdAt: room.createdAt,
+      updatedAt: room.updatedAt,
+    };
+  });
 };

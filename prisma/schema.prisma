@@ -15,10 +15,11 @@ model User {
   password      String?
   image         String?   @db.Text
 
-  accounts     Account[]
-  room         Room[]
-  ownedRooms   Room[]    @relation("RoomAdmin")
-  createdMeetings Meeting[] @relation("MeetingCreator")
+  accounts        Account[]
+  room            Room[]
+  ownedRooms      Room[]             @relation("RoomAdmin")
+  createdMeetings Meeting[]          @relation("MeetingCreator")
+  inviteAccess    RoomInviteAccess[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -55,13 +56,27 @@ model Room {
   description String? @db.Text
   inviteCode  String  @unique @default(uuid())
 
-  user     User[]
-  meetings Meeting[]
+  user         User[]
+  meetings     Meeting[]
+  inviteAccess RoomInviteAccess[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
   @@index([admin])
+}
+
+model RoomInviteAccess {
+  id        String   @id @default(cuid())
+  roomId    String
+  userId    String
+  createdAt DateTime @default(now())
+
+  room Room @relation(fields: [roomId], references: [id], onDelete: Cascade)
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([roomId, userId])
+  @@index([userId])
 }
 
 model Meeting {

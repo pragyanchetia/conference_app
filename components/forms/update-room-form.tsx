@@ -17,6 +17,7 @@ import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { toast } from "../ui/use-toast";
 import { roomType } from "../data-for-lists/data-list";
+import { broadcastDataSync } from "@/lib/share-meeting";
 
 const formSchema = z.object({
   name: z
@@ -58,6 +59,7 @@ const UpdateRoomForm = ({
         description: values.description,
       });
       toast({ description: "Room details updated." });
+      broadcastDataSync({ type: "room-updated", roomId: room.id });
       router.refresh();
       onSuccess?.();
     } catch (error: any) {

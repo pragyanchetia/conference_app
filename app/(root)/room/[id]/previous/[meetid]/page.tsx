@@ -1,11 +1,12 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import axios from "axios";
 import { ArrowLeft, CalendarDays, Clock, PlayCircle, UserRound, Users } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import RefreshButton from "@/components/refresh-button";
 
 type Participant = {
   id: string;
@@ -64,39 +65,44 @@ const PreviousMeetingDetails = () => {
   const [error, setError] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
 
-  useEffect(() => {
-    let cancelled = false;
-    const load = async () => {
-      try {
-        const res = await axios.get<MeetingDetail>("/api/meeting", {
-          params: { roomId, callId: meetId, detail: 1 },
-        });
-        if (!cancelled) setData(res.data);
-      } catch (err: any) {
-        if (!cancelled) setError(err?.response?.data?.message || "Could not load this meeting.");
-      } finally {
-        if (!cancelled) setIsLoading(false);
-      }
-    };
-    if (roomId && meetId) void load();
-    return () => {
-      cancelled = true;
-    };
-  }, [roomId, meetId]);
+  const loadDetails = useCallback(async () => {
+    if (!roomId || !meetId) return;
+    try {
+      const res = await axios.get<MeetingDetail>("/api/meeting", {
+        params: { roomId, callId: meetId, detail: 1, _t: Date.now() },
+      });
+      setData(res.data);
+      setError(null);
+    } catch (err: any) {
+      setError(err?.response?.data?.message || "Could not load this meeting.");
+    } finally {
+      setIsLoading(false);
+    }
+  }, [meetId, roomId]);
 
-  const backLink = (
-    <Link
-      href={`/room/${roomId}/previous`}
-      className="inline-flex items-center gap-2 text-sm font-medium text-slate-400 transition hover:text-white"
-    >
-      <ArrowLeft size={16} /> Back to previous meetings
-    </Link>
+  useEffect(() => {
+    void loadDetails();
+  }, [loadDetails]);
+
+  const topBar = (
+    <div className="flex flex-wrap items-center justify-between gap-3">
+      <Link
+        href={`/room/${roomId}/previous`}
+        className="inline-flex items-center gap-2 text-sm font-medium text-slate-400 transition hover:text-white"
+      >
+        <ArrowLeft size={16} /> Back to previous meetings
+      </Link>
+      <RefreshButton
+        onRefresh={loadDetails}
+        title="Refresh meeting participants and recordings"
+      />
+    </div>
   );
 
   if (isLoading) {
     return (
       <section className="space-y-6 text-white">
-        {backLink}
+        {topBar}
         <div className="h-40 animate-pulse rounded-2xl bg-dark-1" />
         <div className="h-64 animate-pulse rounded-2xl bg-dark-1" />
       </section>
@@ -106,7 +112,7 @@ const PreviousMeetingDetails = () => {
   if (error || !data) {
     return (
       <section className="space-y-6 text-white">
-        {backLink}
+        {topBar}
         <p className="rounded-2xl bg-dark-1 p-6 text-slate-300">{error || "Meeting not found."}</p>
       </section>
     );
@@ -118,7 +124,7 @@ const PreviousMeetingDetails = () => {
 
   return (
     <section className="space-y-6 text-white">
-      {backLink}
+      {topBar}
 
       <div className="rounded-3xl border border-white/5 bg-dark-1 p-6 sm:p-8">
         <h1 className="break-words text-3xl font-extrabold sm:text-4xl">{meeting.title}</h1>

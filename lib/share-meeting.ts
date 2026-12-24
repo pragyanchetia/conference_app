@@ -7,7 +7,135 @@ export type RoomSyncMessage = {
   timestamp: number;
 };
 
+export type DataSyncMessage = {
+  type: "rooms-changed" | "room-updated" | "members-changed";
+  roomId?: string;
+  timestamp: number;
+};
+
 const CHANNEL_NAME = "confo-room-meetings-sync";
+const AUTH_CHANNEL_NAME = "confo-auth-sync";
+const AUTH_STORAGE_KEY = "confo-auth-sync-event";
+const DATA_CHANNEL_NAME = "confo-data-sync";
+const DATA_STORAGE_KEY = "confo-data-sync-event";
+const DATA_LOCAL_EVENT = "confo-local-data-sync";
+
+export function broadcastAuthSync(reason: "sign-in" | "sign-out" | "session-update" = "session-update") {
+  if (typeof window === "undefined") return;
+  const payload = { reason, timestamp: Date.now(), nonce: Math.random().toString(36).slice(2) };
+  try {
+    if (typeof BroadcastChannel !== "undefined") {
+      const ch = new BroadcastChannel(AUTH_CHANNEL_NAME);
+      ch.postMessage(payload);
+      ch.close();
+    }
+  } catch {
+    // Ignore restricted BroadcastChannel environments
+  }
+  try {
+    window.localStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify(payload));
+  } catch {
+    // Ignore restricted localStorage environments
+  }
+}
+
+export function subscribeAuthSync(onSync: () => void): () => void {
+  if (typeof window === "undefined") return () => undefined;
+
+  let channel: BroadcastChannel | null = null;
+  const bcHandler = () => onSync();
+  try {
+    if (typeof BroadcastChannel !== "undefined") {
+      channel = new BroadcastChannel(AUTH_CHANNEL_NAME);
+      channel.addEventListener("message", bcHandler);
+    }
+  } catch {
+    channel = null;
+  }
+
+  const storageHandler = (event: StorageEvent) => {
+    if (event.key === AUTH_STORAGE_KEY && event.newValue) {
+      onSync();
+    }
+  };
+  window.addEventListener("storage", storageHandler);
+
+  return () => {
+    window.removeEventListener("storage", storageHandler);
+    if (channel) {
+      channel.removeEventListener("message", bcHandler);
+      channel.close();
+    }
+  };
+}
+
+export function broadcastDataSync(message: Omit<DataSyncMessage, "timestamp">) {
+  if (typeof window === "undefined") return;
+  const payload: DataSyncMessage = { ...message, timestamp: Date.now() };
+  try {
+    window.dispatchEvent(new CustomEvent<DataSyncMessage>(DATA_LOCAL_EVENT, { detail: payload }));
+  } catch {
+    // Ignore
+  }
+  try {
+    if (typeof BroadcastChannel !== "undefined") {
+      const ch = new BroadcastChannel(DATA_CHANNEL_NAME);
+      ch.postMessage(payload);
+      ch.close();
+    }
+  } catch {
+    // Ignore
+  }
+  try {
+    window.localStorage.setItem(DATA_STORAGE_KEY, JSON.stringify(payload));
+  } catch {
+    // Ignore
+  }
+}
+
+export function subscribeDataSync(onMessage: (msg: DataSyncMessage) => void): () => void {
+  if (typeof window === "undefined") return () => undefined;
+
+  const localHandler = (event: Event) => {
+    const custom = event as CustomEvent<DataSyncMessage>;
+    if (custom?.detail?.type) onMessage(custom.detail);
+  };
+  window.addEventListener(DATA_LOCAL_EVENT, localHandler);
+
+  let channel: BroadcastChannel | null = null;
+  const bcHandler = (event: MessageEvent<DataSyncMessage>) => {
+    if (event?.data?.type) onMessage(event.data);
+  };
+  try {
+    if (typeof BroadcastChannel !== "undefined") {
+      channel = new BroadcastChannel(DATA_CHANNEL_NAME);
+      channel.addEventListener("message", bcHandler);
+    }
+  } catch {
+    channel = null;
+  }
+
+  const storageHandler = (event: StorageEvent) => {
+    if (event.key === DATA_STORAGE_KEY && event.newValue) {
+      try {
+        const parsed = JSON.parse(event.newValue) as DataSyncMessage;
+        if (parsed?.type) onMessage(parsed);
+      } catch {
+        // Ignore malformed payloads
+      }
+    }
+  };
+  window.addEventListener("storage", storageHandler);
+
+  return () => {
+    window.removeEventListener(DATA_LOCAL_EVENT, localHandler);
+    window.removeEventListener("storage", storageHandler);
+    if (channel) {
+      channel.removeEventListener("message", bcHandler);
+      channel.close();
+    }
+  };
+}
 
 export function broadcastRoomSync(message: Omit<RoomSyncMessage, "timestamp">) {
   if (typeof window === "undefined" || typeof BroadcastChannel === "undefined") return;

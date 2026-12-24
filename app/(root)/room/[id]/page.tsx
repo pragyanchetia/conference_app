@@ -1,16 +1,17 @@
 import { redirect } from "next/navigation";
+import { currentProfile } from "@/lib/current-profile";
 import { currentRoom } from "@/lib/current-room";
 import MeetingTypeList from "@/components/meeting-type-list";
 
 const RoomHome = async ({ params }: { params: { id: string } }) => {
-  const room = await currentRoom(params.id);
-  if (!room) {
+  const [profile, room] = await Promise.all([currentProfile(), currentRoom(params.id)]);
+  if (!room || !profile) {
     redirect("/");
   }
 
   return (
     <section className="gap-5 text-white">
-      <MeetingTypeList initialRoom={room} />
+      <MeetingTypeList initialRoom={room} currentUserId={profile.id} />
     </section>
   );
 };

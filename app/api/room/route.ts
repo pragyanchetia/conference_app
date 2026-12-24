@@ -1,11 +1,23 @@
 import { Prisma } from "@prisma/client";
 import { currentProfile } from "@/lib/current-profile";
 import { db } from "@/lib/db";
+import { getApprovedInviteRoomIds } from "@/lib/invite-access";
 import { getStreamServerClient } from "@/lib/stream-server";
 import { NextRequest, NextResponse } from "next/server";
 
-const unauthorized = () => NextResponse.json({ message: "Please log in first." }, { status: 401 });
-const forbidden = () => NextResponse.json({ message: "You do not have permission to do that." }, { status: 403 });
+export const dynamic = "force-dynamic";
+
+const NO_STORE_HEADERS = {
+  "Cache-Control": "no-store, no-cache, must-revalidate, proxy-revalidate",
+};
+
+const unauthorized = () =>
+  NextResponse.json({ message: "Please log in first." }, { status: 401, headers: NO_STORE_HEADERS });
+const forbidden = () =>
+  NextResponse.json(
+    { message: "You do not have permission to do that." },
+    { status: 403, headers: NO_STORE_HEADERS }
+  );
 
 async function parseJsonBody(request: NextRequest): Promise<Record<string, unknown> | null> {
   try {
@@ -42,15 +54,31 @@ export async function GET(request: NextRequest) {
           _count: { select: { user: true } },
         },
       });
-      if (!room) return NextResponse.json({ message: "Room not found." }, { status: 404 });
-      return NextResponse.json({
-        id: room.id,
-        name: room.name,
-        description: room.description,
-        inviteCode: room.admin === profile.id ? room.inviteCode : null,
-        admin: room.admin,
-        memberCount: room._count.user,
-      });
+      if (!room) {
+        return NextResponse.json(
+          { message: "Room not found." },
+          { status: 404, headers: NO_STORE_HEADERS }
+        );
+      }
+
+      const isAdmin = room.admin === profile.id;
+      const approvedRooms = isAdmin
+        ? new Set<string>([room.id])
+        : await getApprovedInviteRoomIds(profile.id, [room.id]);
+      const canViewInvite = isAdmin || approvedRooms.has(room.id);
+
+      return NextResponse.json(
+        {
+          id: room.id,
+          name: room.name,
+          description: room.description,
+          inviteCode: canViewInvite ? room.inviteCode : null,
+          hasInviteAccess: canViewInvite,
+          admin: room.admin,
+          memberCount: room._count.user,
+        },
+        { headers: NO_STORE_HEADERS }
+      );
     }
 
     const rooms = await db.room.findMany({
@@ -66,19 +94,30 @@ export async function GET(request: NextRequest) {
       orderBy: { createdAt: "desc" },
     });
 
+    const nonAdminRoomIds = rooms.filter((r) => r.admin !== profile.id).map((r) => r.id);
+    const approvedRoomIds = await getApprovedInviteRoomIds(profile.id, nonAdminRoomIds);
+
     return NextResponse.json(
-      rooms.map((room) => ({
-        id: room.id,
-        name: room.name,
-        description: room.description,
-        inviteCode: room.admin === profile.id ? room.inviteCode : null,
-        admin: room.admin,
-        memberCount: room._count.user,
-      }))
+      rooms.map((room) => {
+        const canViewInvite = room.admin === profile.id || approvedRoomIds.has(room.id);
+        return {
+          id: room.id,
+          name: room.name,
+          description: room.description,
+          inviteCode: canViewInvite ? room.inviteCode : null,
+          hasInviteAccess: canViewInvite,
+          admin: room.admin,
+          memberCount: room._count.user,
+        };
+      }),
+      { headers: NO_STORE_HEADERS }
     );
   } catch (error) {
     console.error("[ROOM_GET]", error);
-    return NextResponse.json({ message: "Could not load rooms." }, { status: 500 });
+    return NextResponse.json(
+      { message: "Could not load rooms." },
+      { status: 500, headers: NO_STORE_HEADERS }
+    );
   }
 }
 
@@ -110,8 +149,27 @@ export async function POST(request: NextRequest) {
         admin: profile.id,
         user: { connect: { id: profile.id } },
       },
+      select: {
+        id: true,
+        name: true,
+        description: true,
+        inviteCode: true,
+        admin: true,
+        _count: { select: { user: true } },
+      },
     });
-    return NextResponse.json(room, { status: 201 });
+    return NextResponse.json(
+      {
+        id: room.id,
+        name: room.name,
+        description: room.description,
+        inviteCode: room.inviteCode,
+        hasInviteAccess: true,
+        admin: room.admin,
+        memberCount: room._count.user,
+      },
+      { status: 201 }
+    );
   } catch (error) {
     console.error("[ROOM_POST]", error);
     return NextResponse.json({ message: "Could not create room." }, { status: 500 });
@@ -197,7 +255,13 @@ export async function PUT(request: NextRequest) {
     if (updateType === "regenerate-invite") {
       const id = typeof body.id === "string" ? body.id : "";
       if (!id) return NextResponse.json({ message: "Room ID is required." }, { status: 400 });
-      if (!(await isRoomAdmin(id, profile.id))) return forbidden();
+      // Strictly enforce that ONLY the room admin can rotate/change the invite code
+      if (!(await isRoomAdmin(id, profile.id))) {
+        return NextResponse.json(
+          { message: "Only the room admin can change the invite code." },
+          { status: 403, headers: NO_STORE_HEADERS }
+        );
+      }
 
       const room = await db.room.update({
         where: { id },

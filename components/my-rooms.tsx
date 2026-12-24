@@ -22,6 +22,7 @@ import {
 import { meetingRecordType, roomType } from "@/components/data-for-lists/data-list";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
+import RefreshButton from "./refresh-button";
 import {
   Copy,
   LogOut,
@@ -38,9 +39,11 @@ import UpdateRoomForm from "./forms/update-room-form";
 import { ToastAction } from "./ui/toast";
 import { toast } from "./ui/use-toast";
 import {
+  broadcastDataSync,
   buildMeetingUrl,
   copyTextToClipboard,
   shareOrCopyMeetingLink,
+  subscribeDataSync,
   subscribeRoomSync,
 } from "@/lib/share-meeting";
 
@@ -65,6 +68,23 @@ const MyRooms = ({
   useEffect(() => {
     setRooms(initialRooms);
   }, [initialRooms]);
+
+  const fetchRooms = useCallback(async (showError = false) => {
+    try {
+      const res = await axios.get<roomType[]>("/api/room", {
+        params: { _t: Date.now() },
+      });
+      if (Array.isArray(res.data)) {
+        setRooms(res.data);
+      }
+    } catch (error: any) {
+      if (showError) {
+        toast({
+          description: error?.response?.data?.message || "Could not refresh rooms.",
+        });
+      }
+    }
+  }, []);
 
   const fetchActiveMeetings = useCallback(async () => {
     try {
@@ -107,6 +127,10 @@ const MyRooms = ({
     }
   }, [currentUserId, router]);
 
+  const handleManualRefresh = useCallback(async () => {
+    await Promise.all([fetchRooms(true), fetchActiveMeetings()]);
+  }, [fetchActiveMeetings, fetchRooms]);
+
   useEffect(() => {
     void fetchActiveMeetings();
 
@@ -116,22 +140,33 @@ const MyRooms = ({
       }
     }, 6_000);
 
-    const onFocus = () => void fetchActiveMeetings();
+    const onFocus = () => {
+      void fetchRooms(false);
+      void fetchActiveMeetings();
+    };
     const onVisibility = () => {
-      if (document.visibilityState === "visible") void fetchActiveMeetings();
+      if (document.visibilityState === "visible") {
+        void fetchRooms(false);
+        void fetchActiveMeetings();
+      }
     };
 
     window.addEventListener("focus", onFocus);
     document.addEventListener("visibilitychange", onVisibility);
-    const unsubscribe = subscribeRoomSync(() => void fetchActiveMeetings());
+    const unsubscribeMeetings = subscribeRoomSync(() => void fetchActiveMeetings());
+    const unsubscribeData = subscribeDataSync(() => {
+      void fetchRooms(false);
+      void fetchActiveMeetings();
+    });
 
     return () => {
       clearInterval(interval);
       window.removeEventListener("focus", onFocus);
       document.removeEventListener("visibilitychange", onVisibility);
-      unsubscribe();
+      unsubscribeMeetings();
+      unsubscribeData();
     };
-  }, [fetchActiveMeetings]);
+  }, [fetchActiveMeetings, fetchRooms]);
 
   const liveCountByRoom = useMemo(() => {
     const map = new Map<string, number>();
@@ -158,8 +193,8 @@ const MyRooms = ({
       setRooms((prev) => prev.filter((r) => r.id !== roomId));
       setActiveMeetings((prev) => prev.filter((m) => m.roomId !== roomId));
       setDeletingRoom(null);
+      broadcastDataSync({ type: "rooms-changed", roomId });
       toast({ description: "Room deleted." });
-      router.refresh();
     } catch (error: any) {
       toast({ description: error?.response?.data?.message || "Could not delete the room." });
     } finally {
@@ -172,8 +207,8 @@ const MyRooms = ({
       await axios.delete("/api/member", { params: { id: roomId, userId: currentUserId } });
       setRooms((prev) => prev.filter((r) => r.id !== roomId));
       setActiveMeetings((prev) => prev.filter((m) => m.roomId !== roomId));
+      broadcastDataSync({ type: "rooms-changed", roomId });
       toast({ description: "You left the room." });
-      router.refresh();
     } catch (error: any) {
       toast({ description: error?.response?.data?.message || "Could not leave the room." });
     }
@@ -247,19 +282,34 @@ const MyRooms = ({
 
       <div className="flex h-full flex-col rounded-xl border border-white/5 bg-dark-1 p-5">
         <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <h2 className="text-lg font-bold uppercase tracking-wide text-white">
-            My Rooms ({rooms.length})
-          </h2>
-          <div className="relative w-full sm:w-64">
-            <Search
-              size={16}
-              className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="text-lg font-bold uppercase tracking-wide text-white">
+              My Rooms ({rooms.length})
+            </h2>
+            <RefreshButton
+              onRefresh={handleManualRefresh}
+              className="sm:hidden"
+              title="Refresh rooms and live meetings"
             />
-            <Input
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              aria-label="Search rooms"
-              className="h-9 border-white/10 bg-dark-3 pl-9 text-sm text-white placeholder:text-slate-400 focus-visible:ring-1 focus-visible:ring-sky-400"
+          </div>
+          <div className="flex w-full items-center gap-2 sm:w-auto">
+            <div className="relative flex-1 sm:w-56">
+              <Search
+                size={16}
+                className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"
+              />
+              <Input
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                aria-label="Search rooms"
+                placeholder="Search rooms..."
+                className="h-9 border-white/10 bg-dark-3 pl-9 text-sm text-white placeholder:text-slate-400 focus-visible:ring-1 focus-visible:ring-sky-400"
+              />
+            </div>
+            <RefreshButton
+              onRefresh={handleManualRefresh}
+              className="hidden h-9 sm:inline-flex"
+              title="Refresh rooms and live meetings"
             />
           </div>
         </div>
@@ -309,13 +359,17 @@ const MyRooms = ({
                     )}
                   </button>
 
-                  <div className="flex items-center gap-1.5">
-                    {isAdmin && room.inviteCode && (
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    {room.inviteCode && (
                       <Button
                         type="button"
                         variant="ghost"
                         size="sm"
-                        title="Copy admin invite code"
+                        title={
+                          isAdmin
+                            ? "Copy room invite code"
+                            : "Copy invite code (shared by admin)"
+                        }
                         onClick={() => {
                           void copyTextToClipboard(room.inviteCode!);
                           toast({ description: "Invite code copied." });
@@ -391,7 +445,13 @@ const MyRooms = ({
               </DialogDescription>
             </DialogHeader>
             {editingRoom && (
-              <UpdateRoomForm room={editingRoom} onSuccess={() => setEditingRoom(null)} />
+              <UpdateRoomForm
+                room={editingRoom}
+                onSuccess={() => {
+                  setEditingRoom(null);
+                  void fetchRooms(false);
+                }}
+              />
             )}
           </DialogContent>
         </Dialog>

@@ -1,11 +1,12 @@
 "use client";
 
 import { FormEvent, useState } from "react";
-import { getSession, signIn } from "next-auth/react";
+import { getSession, signIn, useSession } from "next-auth/react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { toast } from "@/components/ui/use-toast";
+import { broadcastAuthSync } from "@/lib/share-meeting";
 
 export function sanitizeCallbackUrl(raw: string | null): string | null {
   if (!raw) return null;
@@ -16,6 +17,7 @@ export function sanitizeCallbackUrl(raw: string | null): string | null {
 const LoginForm = ({ showGoogle = false }: { showGoogle?: boolean }) => {
   const router = useRouter();
   const searchParams = useSearchParams();
+  const { update } = useSession();
   const [isLoading, setIsLoading] = useState(false);
 
   const safeCallback = sanitizeCallbackUrl(searchParams.get("callbackUrl"));
@@ -39,9 +41,11 @@ const LoginForm = ({ showGoogle = false }: { showGoogle?: boolean }) => {
         toast({ description: "Email or password is incorrect." });
         return;
       }
-      const nextSession = await getSession();
+      const updatedSession = await update();
+      const nextSession = updatedSession ?? (await getSession());
       const userId = (nextSession?.user as { id?: string } | undefined)?.id;
       const destination = safeCallback || (userId ? `/user/${userId}` : "/");
+      broadcastAuthSync("sign-in");
       toast({ description: "Login successful." });
       router.replace(destination);
       router.refresh();

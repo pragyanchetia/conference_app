@@ -1,34 +1,62 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import axios from "axios";
 import DatePicker from "react-datepicker";
-import { Check, Copy, PhoneOff, Radio, RefreshCw, Share2, Video } from "lucide-react";
+import {
+  Check,
+  Copy,
+  KeyRound,
+  PhoneOff,
+  Radio,
+  RefreshCw,
+  Share2,
+  ShieldOff,
+  Users,
+  Video,
+} from "lucide-react";
 import HomeCard from "./home-card";
 import MeetingModal from "./meeting-modal";
+import RefreshButton from "./refresh-button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "./ui/dialog";
 import { useToast } from "./ui/use-toast";
 import { Textarea } from "./ui/textarea";
 import { Input } from "./ui/input";
 import { Button } from "./ui/button";
 import MemberCore from "./member-core";
-import { meetingRecordType, roomType } from "./data-for-lists/data-list";
+import { meetingRecordType, roomType, userType } from "./data-for-lists/data-list";
 import useUser from "@/hooks/useUser";
 import { useRoomMeetings } from "@/providers/room-meetings-provider";
 import {
+  broadcastDataSync,
   buildMeetingUrl,
   copyTextToClipboard,
   shareOrCopyMeetingLink,
+  subscribeDataSync,
 } from "@/lib/share-meeting";
 
 type MeetingState = "isInstantMeeting" | "isScheduleMeeting" | "isJoiningMeeting" | undefined;
 
-const MeetingTypeList = ({ initialRoom }: { initialRoom: roomType }) => {
+const MeetingTypeList = ({
+  initialRoom,
+  currentUserId,
+}: {
+  initialRoom: roomType;
+  currentUserId?: string;
+}) => {
   const router = useRouter();
   const { toast } = useToast();
   const { user } = useUser();
   const {
     ongoingCalls,
+    refreshMeetings,
     upsertLocalMeeting,
     endMeeting,
     endingCallId,
@@ -36,6 +64,11 @@ const MeetingTypeList = ({ initialRoom }: { initialRoom: roomType }) => {
   } = useRoomMeetings();
 
   const [room, setRoom] = useState<roomType>(initialRoom);
+  const [roomMembers, setRoomMembers] = useState<userType[]>([]);
+  const [memberRefreshSignal, setMemberRefreshSignal] = useState(0);
+  const [isShareAccessOpen, setIsShareAccessOpen] = useState(false);
+  const [togglingMemberId, setTogglingMemberId] = useState<string | null>(null);
+
   const [meetingState, setMeetingState] = useState<MeetingState>();
   const [createdMeeting, setCreatedMeeting] = useState<meetingRecordType | null>(null);
   const [values, setValues] = useState({
@@ -58,7 +91,73 @@ const MeetingTypeList = ({ initialRoom }: { initialRoom: roomType }) => {
   }, []);
 
   const roomId = room.id;
-  const isAdmin = Boolean(user?.id && room.admin === user.id);
+  const effectiveUserId = user?.id ?? currentUserId ?? null;
+  const isAdmin = Boolean(effectiveUserId && room.admin === effectiveUserId);
+
+  const fetchRoomDetails = useCallback(async () => {
+    if (!roomId) return;
+    try {
+      const res = await axios.get<roomType>("/api/room", {
+        params: { id: roomId, _t: Date.now() },
+      });
+      if (res.data?.id) {
+        setRoom((prev) => ({ ...prev, ...res.data }));
+      }
+    } catch {
+      // Non-fatal background sync
+    }
+  }, [roomId]);
+
+  const handleRefreshRoomPage = useCallback(async () => {
+    setMemberRefreshSignal((s) => s + 1);
+    await Promise.all([fetchRoomDetails(), refreshMeetings({ silent: true })]);
+  }, [fetchRoomDetails, refreshMeetings]);
+
+  useEffect(() => {
+    return subscribeDataSync((msg) => {
+      if (!msg.roomId || msg.roomId === roomId) {
+        void fetchRoomDetails();
+      }
+    });
+  }, [fetchRoomDetails, roomId]);
+
+  const handleMembersLoaded = useCallback((loaded: userType[]) => {
+    setRoomMembers(loaded);
+  }, []);
+
+  const handleToggleMemberInviteAccess = async (member: userType) => {
+    if (togglingMemberId) return;
+    const nextApproved = !member.hasInviteAccess;
+    setTogglingMemberId(member.id);
+    try {
+      const res = await axios.patch("/api/member", {
+        id: roomId,
+        userId: member.id,
+        approved: nextApproved,
+      });
+      setRoomMembers((prev) =>
+        prev.map((m) =>
+          m.id === member.id ? { ...m, hasInviteAccess: nextApproved } : m
+        )
+      );
+      setMemberRefreshSignal((s) => s + 1);
+      broadcastDataSync({ type: "members-changed", roomId });
+      toast({
+        description:
+          res.data?.message ||
+          (nextApproved
+            ? "Member approved to view and copy the invite code."
+            : "Invite code access revoked."),
+      });
+    } catch (error: any) {
+      toast({
+        description:
+          error?.response?.data?.message || "Could not update invite code permission.",
+      });
+    } finally {
+      setTogglingMemberId(null);
+    }
+  };
 
   const meetingLink = createdMeeting ? buildMeetingUrl(roomId, createdMeeting.streamCallId) : "";
 
@@ -93,7 +192,7 @@ const MeetingTypeList = ({ initialRoom }: { initialRoom: roomType }) => {
 
   const createMeeting = async (instant = false) => {
     if (isCreating) return;
-    if (!user?.id) {
+    if (!effectiveUserId) {
       toast({ title: "Please log in to create a meeting." });
       return;
     }
@@ -130,7 +229,7 @@ const MeetingTypeList = ({ initialRoom }: { initialRoom: roomType }) => {
   };
 
   const rotateInviteCode = async () => {
-    if (isRotatingInvite) return;
+    if (isRotatingInvite || !isAdmin) return;
     setIsRotatingInvite(true);
     try {
       const res = await axios.put<{ inviteCode: string }>(
@@ -138,6 +237,7 @@ const MeetingTypeList = ({ initialRoom }: { initialRoom: roomType }) => {
         { id: roomId }
       );
       setRoom((prev) => ({ ...prev, inviteCode: res.data.inviteCode }));
+      broadcastDataSync({ type: "room-updated", roomId });
       toast({ description: "New invite code generated. Previous invite codes are now invalid." });
     } catch (error: any) {
       toast({ description: error?.response?.data?.message || "Could not rotate invite code." });
@@ -171,6 +271,9 @@ const MeetingTypeList = ({ initialRoom }: { initialRoom: roomType }) => {
     setCreatedMeeting(null);
   };
 
+  const nonAdminMembers = roomMembers.filter((m) => m.id !== room.admin);
+  const approvedCount = nonAdminMembers.filter((m) => m.hasInviteAccess).length;
+
   return (
     <>
       {/* Live ongoing/instant meeting notification banner on Room Home */}
@@ -195,7 +298,7 @@ const MeetingTypeList = ({ initialRoom }: { initialRoom: roomType }) => {
 
           <div className="flex flex-col gap-3">
             {ongoingCalls.map((live) => {
-              const isCreator = Boolean(user?.id && live.createdById === user.id);
+              const isCreator = Boolean(effectiveUserId && live.createdById === effectiveUserId);
               const hostLabel = isCreator
                 ? "You"
                 : live.createdBy?.name || live.createdBy?.email || "A team member";
@@ -223,7 +326,7 @@ const MeetingTypeList = ({ initialRoom }: { initialRoom: roomType }) => {
                     </p>
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  <div className="flex shrink-0 flex-wrap items-center gap-2">
                     <Button
                       type="button"
                       onClick={() => router.push(`/room/${roomId}/meeting/${live.streamCallId}`)}
@@ -283,45 +386,96 @@ const MeetingTypeList = ({ initialRoom }: { initialRoom: roomType }) => {
       )}
 
       {/* Room Hero */}
-      <section className="rounded-3xl border border-white/5 bg-dark-1 p-6 sm:p-8">
+      <section className="rounded-3xl border border-white/5 bg-dark-1 p-5 sm:p-8">
+        <div className="mb-3 flex items-center justify-between gap-2">
+          <p className="text-xs font-medium uppercase tracking-widest text-slate-500">Room</p>
+          <RefreshButton
+            onRefresh={handleRefreshRoomPage}
+            title="Refresh room details, invite access, meetings, and members"
+          />
+        </div>
+
         <div className="flex flex-col gap-6 md:flex-row md:items-end md:justify-between">
-          <div className="min-w-0 space-y-3">
-            <p className="text-xs font-medium uppercase tracking-widest text-slate-500">Room</p>
-            <h1 className="break-words text-4xl font-extrabold leading-tight sm:text-5xl">
+          <div className="min-w-0 flex-1 space-y-3">
+            <h1 className="break-words text-3xl font-extrabold leading-tight sm:text-5xl">
               {room.name}
             </h1>
             {room.description && (
-              <p className="max-w-xl text-sm text-slate-400">{room.description}</p>
+              <p className="max-w-xl break-words text-sm text-slate-400">{room.description}</p>
             )}
-            {isAdmin && room.inviteCode && (
-              <div className="flex flex-wrap items-center gap-2 pt-1 text-xs sm:text-sm">
-                <span className="text-slate-400">Invite code</span>
-                <code className="rounded-lg bg-dark-3 px-2.5 py-1 font-mono text-sky-400">
+
+            {room.inviteCode && (
+              <div className="w-full max-w-xl rounded-2xl border border-white/10 bg-dark-2/80 p-3">
+                <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                      Invite Code
+                    </span>
+                    {!isAdmin && (
+                      <span className="rounded-full bg-sky-400/15 px-2 py-0.5 text-[10px] font-semibold text-sky-300">
+                        Shared by admin · View only
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void copyTextToClipboard(room.inviteCode!);
+                        markCopied("room-invite-code");
+                        toast({ description: "Invite code copied." });
+                      }}
+                      className="inline-flex items-center gap-1 rounded-lg bg-dark-3 px-2.5 py-1 text-xs font-medium text-slate-200 transition hover:bg-dark-4 hover:text-white"
+                      title="Copy invite code"
+                    >
+                      {copiedId === "room-invite-code" ? (
+                        <>
+                          <Check size={12} className="text-emerald-300" /> Copied
+                        </>
+                      ) : (
+                        <>
+                          <Copy size={12} /> Copy
+                        </>
+                      )}
+                    </button>
+
+                    {isAdmin && (
+                      <>
+                        <button
+                          type="button"
+                          disabled={isRotatingInvite}
+                          onClick={rotateInviteCode}
+                          className="inline-flex items-center gap-1 rounded-lg bg-dark-3 px-2.5 py-1 text-xs font-medium text-slate-200 transition hover:bg-dark-4 hover:text-white disabled:opacity-50"
+                          title="Generate a new invite code and invalidate the old one (Admin only)"
+                        >
+                          <RefreshCw
+                            size={12}
+                            className={isRotatingInvite ? "animate-spin" : ""}
+                          />
+                          Change Code
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setIsShareAccessOpen(true)}
+                          className="inline-flex items-center gap-1 rounded-lg border border-sky-400/30 bg-sky-400/10 px-2.5 py-1 text-xs font-semibold text-sky-300 transition hover:bg-sky-400/20"
+                          title="Approve selected members to view and copy the invite code"
+                        >
+                          <Users size={12} />
+                          Share ({approvedCount})
+                        </button>
+                      </>
+                    )}
+                  </div>
+                </div>
+
+                <code className="block w-full break-all rounded-xl bg-dark-3 px-3 py-2 font-mono text-xs leading-relaxed text-sky-400 sm:text-sm">
                   {room.inviteCode}
                 </code>
-                <button
-                  type="button"
-                  onClick={() => {
-                    void copyTextToClipboard(room.inviteCode!);
-                    toast({ description: "Invite code copied." });
-                  }}
-                  className="inline-flex items-center gap-1 rounded-lg bg-dark-3 px-2.5 py-1 text-xs text-slate-200 hover:bg-dark-4"
-                  title="Copy invite code"
-                >
-                  <Copy size={12} /> Copy
-                </button>
-                <button
-                  type="button"
-                  disabled={isRotatingInvite}
-                  onClick={rotateInviteCode}
-                  className="inline-flex items-center gap-1 rounded-lg bg-dark-3 px-2.5 py-1 text-xs text-slate-200 hover:bg-dark-4 disabled:opacity-50"
-                  title="Generate a new invite code and invalidate the old one"
-                >
-                  <RefreshCw size={12} className={isRotatingInvite ? "animate-spin" : ""} /> Rotate
-                </button>
               </div>
             )}
           </div>
+
           <div className="shrink-0 md:text-right">
             <p className="text-4xl font-bold tabular-nums sm:text-5xl">
               {now.toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit" })}
@@ -379,9 +533,75 @@ const MeetingTypeList = ({ initialRoom }: { initialRoom: roomType }) => {
       <section className="mt-8">
         <MemberCore
           onInviteRotated={(newCode) => setRoom((prev) => ({ ...prev, inviteCode: newCode }))}
-          onAdminChanged={(newAdminId) => setRoom((prev) => ({ ...prev, admin: newAdminId }))}
+          onMembersLoaded={handleMembersLoaded}
+          refreshSignal={memberRefreshSignal}
         />
       </section>
+
+      {/* Admin Invite Code Sharing Approval Modal */}
+      {isAdmin && (
+        <Dialog open={isShareAccessOpen} onOpenChange={setIsShareAccessOpen}>
+          <DialogContent className="border-white/10 bg-dark-1 text-white">
+            <DialogHeader>
+              <DialogTitle>Share Invite Code with Members</DialogTitle>
+              <DialogDescription className="text-slate-400">
+                Approve specific members to view and copy this room&apos;s invite code. Only you (the room admin) can rotate or change the code.
+              </DialogDescription>
+            </DialogHeader>
+
+            <div className="mt-2 flex max-h-72 flex-col gap-2 overflow-y-auto pr-1">
+              {nonAdminMembers.length > 0 ? (
+                nonAdminMembers.map((member) => {
+                  const approved = Boolean(member.hasInviteAccess);
+                  const busy = togglingMemberId === member.id;
+                  return (
+                    <div
+                      key={member.id}
+                      className="flex items-center justify-between gap-3 rounded-xl border border-white/5 bg-dark-2 px-3.5 py-2.5"
+                    >
+                      <div className="min-w-0">
+                        <p className="truncate text-sm font-semibold text-white">
+                          {member.name || member.email}
+                        </p>
+                        {member.name && member.email && (
+                          <p className="truncate text-xs text-slate-400">{member.email}</p>
+                        )}
+                      </div>
+                      <Button
+                        type="button"
+                        size="sm"
+                        disabled={busy}
+                        onClick={() => void handleToggleMemberInviteAccess(member)}
+                        className={
+                          approved
+                            ? "h-8 shrink-0 border border-amber-400/30 bg-amber-500/15 px-3 text-xs font-semibold text-amber-200 hover:bg-amber-500/25"
+                            : "h-8 shrink-0 bg-sky-400 px-3 text-xs font-semibold text-slate-950 hover:bg-sky-500"
+                        }
+                      >
+                        {approved ? (
+                          <>
+                            <ShieldOff size={13} className="mr-1.5" />
+                            {busy ? "Revoking..." : "Revoke"}
+                          </>
+                        ) : (
+                          <>
+                            <KeyRound size={13} className="mr-1.5" />
+                            {busy ? "Approving..." : "Approve"}
+                          </>
+                        )}
+                      </Button>
+                    </div>
+                  );
+                })
+              ) : (
+                <p className="rounded-xl bg-dark-2 p-4 text-center text-sm text-slate-400">
+                  No other members have joined this room yet.
+                </p>
+              )}
+            </div>
+          </DialogContent>
+        </Dialog>
+      )}
 
       {/* Instant Meeting Creation & Link Sharing Modal */}
       {!createdMeeting ? (

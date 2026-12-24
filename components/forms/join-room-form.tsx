@@ -16,6 +16,7 @@ import {
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { toast } from "../ui/use-toast";
+import { broadcastDataSync } from "@/lib/share-meeting";
 
 const formSchema = z.object({
   inviteCode: z.string().trim().min(1, {
@@ -40,6 +41,7 @@ const JoinRoomForm = () => {
       await axios.put("/api/room?update=join-room", values);
       toast({ description: "You joined the room." });
       form.reset();
+      broadcastDataSync({ type: "rooms-changed" });
       router.refresh();
     } catch (error: any) {
       toast({ description: error?.response?.data?.message || "Could not join this room." });

@@ -2,6 +2,7 @@ import "server-only";
 
 import { auth } from "@/auth";
 import { db } from "@/lib/db";
+import { getApprovedInviteRoomIds } from "@/lib/invite-access";
 
 export const currentRoom = async (id: string) => {
   if (!id) return null;
@@ -25,12 +26,19 @@ export const currentRoom = async (id: string) => {
 
   if (!room) return null;
 
+  const isAdmin = room.admin === userId;
+  const approvedRooms = isAdmin
+    ? new Set<string>([room.id])
+    : await getApprovedInviteRoomIds(userId, [room.id]);
+  const canViewInvite = isAdmin || approvedRooms.has(room.id);
+
   return {
     id: room.id,
     name: room.name,
     description: room.description,
-    // Only expose inviteCode to the room's admin so removed members cannot retain or scrape invite codes
-    inviteCode: room.admin === userId ? room.inviteCode : null,
+    // Expose inviteCode only to the room's admin or members explicitly approved by the admin
+    inviteCode: canViewInvite ? room.inviteCode : null,
+    hasInviteAccess: canViewInvite,
     admin: room.admin,
     memberCount: room._count.user,
     createdAt: room.createdAt,
