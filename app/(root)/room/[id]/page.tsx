@@ -5,8 +5,11 @@ import MeetingTypeList from "@/components/meeting-type-list";
 
 const RoomHome = async ({ params }: { params: { id: string } }) => {
   const [profile, room] = await Promise.all([currentProfile(), currentRoom(params.id)]);
-  if (!room || !profile) {
-    redirect("/");
+  if (!profile) {
+    redirect(`/api/auth/clear-session?callbackUrl=${encodeURIComponent(`/room/${params.id}`)}`);
+  }
+  if (!room) {
+    redirect(`/user/${profile.id}`);
   }
 
   return (

@@ -27,8 +27,9 @@ const formSchema = z.object({
   description: z
     .string()
     .trim()
-    .min(1, { message: "Room description is required!" })
-    .max(500, { message: "Description must be under 500 characters." }),
+    .max(500, { message: "Description must be under 500 characters." })
+    .optional()
+    .default(""),
 });
 
 const CreateRoomForm = () => {
@@ -86,7 +87,7 @@ const CreateRoomForm = () => {
             render={({ field }) => (
               <FormItem>
                 <FormLabel className="text-xs font-bold uppercase text-slate-300">
-                  Room Description
+                  Room Description <span className="font-normal lowercase text-slate-400">(optional)</span>
                 </FormLabel>
                 <FormControl>
                   <Input

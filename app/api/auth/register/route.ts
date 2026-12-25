@@ -2,12 +2,14 @@ import { Prisma } from "@prisma/client";
 import { hash } from "bcryptjs";
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db";
+import { getRequestId, logger } from "@/lib/logger";
 import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
 
 export async function POST(request: NextRequest) {
+  const requestId = getRequestId(request.headers);
   try {
     const ip = getClientIp(request.headers);
-    const rate = checkRateLimit(`register:${ip}`, 10, 15 * 60 * 1000);
+    const rate = await checkRateLimit(`register:${ip}`, 10, 15 * 60 * 1000);
     if (!rate.allowed) {
       return NextResponse.json(
         { message: "Too many registration attempts. Please try again later." },
@@ -46,10 +48,14 @@ export async function POST(request: NextRequest) {
     }
 
     const passwordHash = await hash(password, 12);
-    await db.user.create({ data: { name, email, password: passwordHash } });
+    const created = await db.user.create({
+      data: { name, email, password: passwordHash },
+      select: { id: true },
+    });
+    logger.info("auth.user_registered", { requestId, userId: created.id, operation: "register" });
     return NextResponse.json({ message: "Account created. You can now log in." }, { status: 201 });
   } catch (error) {
-    console.error("[REGISTER]", error);
+    logger.error("auth.register_failed", { requestId, operation: "register" }, error);
     if (error instanceof Prisma.PrismaClientKnownRequestError) {
       if (error.code === "P2002") {
         return NextResponse.json({ message: "Unable to register with the provided details." }, { status: 409 });

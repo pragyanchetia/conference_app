@@ -8,7 +8,7 @@ import MyRooms from "@/components/my-rooms";
 const UserHome = async ({ params }: { params: { id: string[] } }) => {
   const profile = await currentProfile();
   if (!profile) {
-    redirect("/login");
+    redirect("/api/auth/clear-session");
   }
 
   const requestedId = params.id?.[0];

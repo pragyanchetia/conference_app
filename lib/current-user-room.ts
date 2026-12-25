@@ -1,16 +1,18 @@
 import "server-only";
-
-import { auth } from "@/auth";
+import * as React from "react";
+import { currentProfile } from "@/lib/current-profile";
 import { db } from "@/lib/db";
 import { getApprovedInviteRoomIds } from "@/lib/invite-access";
 
-export const currentRooms = async () => {
-  const session = await auth();
-  const userId = (session?.user as { id?: string } | undefined)?.id;
-  if (!userId) return [];
+const withRequestCache: <T extends (...args: any[]) => any>(fn: T) => T =
+  typeof React.cache === "function" ? React.cache : (fn) => fn;
+
+export const currentRooms = withRequestCache(async () => {
+  const profile = await currentProfile();
+  if (!profile) return [];
 
   const rooms = await db.room.findMany({
-    where: { user: { some: { id: userId } } },
+    where: { user: { some: { id: profile.id } } },
     select: {
       id: true,
       name: true,
@@ -24,11 +26,11 @@ export const currentRooms = async () => {
     orderBy: { createdAt: "desc" },
   });
 
-  const nonAdminRoomIds = rooms.filter((r) => r.admin !== userId).map((r) => r.id);
-  const approvedRoomIds = await getApprovedInviteRoomIds(userId, nonAdminRoomIds);
+  const nonAdminRoomIds = rooms.filter((r) => r.admin !== profile.id).map((r) => r.id);
+  const approvedRoomIds = await getApprovedInviteRoomIds(profile.id, nonAdminRoomIds);
 
   return rooms.map((room) => {
-    const canViewInvite = room.admin === userId || approvedRoomIds.has(room.id);
+    const canViewInvite = room.admin === profile.id || approvedRoomIds.has(room.id);
     return {
       id: room.id,
       name: room.name,
@@ -41,4 +43,4 @@ export const currentRooms = async () => {
       updatedAt: room.updatedAt,
     };
   });
-};
+});

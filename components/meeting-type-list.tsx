@@ -77,6 +77,11 @@ const MeetingTypeList = ({
     link: "",
   });
   const [isCreating, setIsCreating] = useState(false);
+  const [pendingIdempotencyKey, setPendingIdempotencyKey] = useState<string>(() =>
+    typeof crypto !== "undefined" && "randomUUID" in crypto
+      ? crypto.randomUUID()
+      : `${Date.now()}-${Math.random().toString(36).slice(2)}`
+  );
   const [isRotatingInvite, setIsRotatingInvite] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [now, setNow] = useState(() => new Date());
@@ -208,6 +213,7 @@ const MeetingTypeList = ({
         instant,
         startsAt: (instant ? new Date() : values.dateTime).toISOString(),
         description: values.description.trim(),
+        idempotencyKey: pendingIdempotencyKey,
       });
       const meeting = response.data.meeting;
       setCreatedMeeting(meeting);
@@ -497,6 +503,7 @@ const MeetingTypeList = ({
           disabled={isCreating}
           handleClick={() => {
             setCreatedMeeting(null);
+            setPendingIdempotencyKey(crypto.randomUUID());
             setValues((v) => ({ ...v, description: "" }));
             setMeetingState("isInstantMeeting");
           }}
@@ -513,6 +520,7 @@ const MeetingTypeList = ({
           description="Plan a call for the room"
           handleClick={() => {
             setCreatedMeeting(null);
+            setPendingIdempotencyKey(crypto.randomUUID());
             setValues((v) => ({
               ...v,
               dateTime: new Date(Date.now() + 15 * 60_000),
@@ -533,6 +541,10 @@ const MeetingTypeList = ({
       <section className="mt-8">
         <MemberCore
           onInviteRotated={(newCode) => setRoom((prev) => ({ ...prev, inviteCode: newCode }))}
+          onAdminTransferred={(newAdminId) => {
+            setRoom((prev) => ({ ...prev, admin: newAdminId }));
+            void fetchRoomDetails();
+          }}
           onMembersLoaded={handleMembersLoaded}
           refreshSignal={memberRefreshSignal}
         />

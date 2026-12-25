@@ -1,6 +1,5 @@
 "use client";
 
-import { CallRecording } from "@stream-io/video-react-sdk";
 import { useParams, useRouter } from "next/navigation";
 import { useGetCalls } from "@/hooks/useGetCalls";
 import MeetingCard from "./meeting-card";
@@ -19,6 +18,7 @@ const CallList = ({
     endedCalls,
     upcomingCalls,
     callRecordings,
+    recordingsError,
     isLoading,
     endingCallId,
     endMeeting,
@@ -46,32 +46,38 @@ const CallList = ({
   }
 
   if (type === "recordings") {
+    if (recordingsError) {
+      return (
+        <p className="rounded-xl border border-red-400/20 bg-dark-1 p-6 text-sm text-red-200">
+          {recordingsError}
+        </p>
+      );
+    }
+
     return (
       <div className="grid grid-cols-1 gap-5 xl:grid-cols-2">
         {callRecordings.length ? (
-          callRecordings.map((recording) => {
-            const item = recording as CallRecording & {
-              filename?: string;
-              start_time?: string;
-              url?: string;
-            };
-            return (
-              <MeetingCard
-                key={`${item.url || item.filename}-${item.start_time}`}
-                icon="/icons/recordings.svg"
-                title={item.filename || "Meeting recording"}
-                date={
-                  item.start_time ? new Date(item.start_time).toLocaleString() : "Date unavailable"
-                }
-                buttonIcon1="/icons/play.svg"
-                buttonText="Play"
-                link={item.url || "#"}
-                handleClick={() => {
-                  if (item.url) window.open(item.url, "_blank", "noopener,noreferrer");
-                }}
-              />
-            );
-          })
+          callRecordings.map((item) => (
+            <MeetingCard
+              key={`${item.streamCallId}-${item.url}-${item.startTime}`}
+              icon="/icons/recordings.svg"
+              title={item.meetingTitle || item.filename || "Meeting recording"}
+              subtitle={
+                item.filename && item.filename !== item.meetingTitle
+                  ? item.filename
+                  : undefined
+              }
+              date={
+                item.startTime ? new Date(item.startTime).toLocaleString() : "Date unavailable"
+              }
+              buttonIcon1="/icons/play.svg"
+              buttonText="Play"
+              link={item.url || "#"}
+              handleClick={() => {
+                if (item.url) window.open(item.url, "_blank", "noopener,noreferrer");
+              }}
+            />
+          ))
         ) : (
           <p className="rounded-xl bg-dark-1 p-6 text-base text-slate-300">{noCallsMessage}</p>
         )}

@@ -1,15 +1,19 @@
 "use client";
 
-import { CallRecording, useStreamVideoClient } from "@stream-io/video-react-sdk";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import axios from "axios";
+import { useParams } from "next/navigation";
+import { useCallback, useEffect, useState } from "react";
+import { roomRecordingType } from "@/components/data-for-lists/data-list";
 import { useRoomMeetings } from "@/providers/room-meetings-provider";
 
 export const useGetCalls = (
   mode: "ongoing" | "upcoming" | "ended" | "recordings",
   reloadTrigger = 0
 ) => {
+  const params = useParams();
+  const roomId = Array.isArray(params?.id) ? params.id[0] : String(params?.id ?? "");
+
   const {
-    meetings,
     ongoingCalls,
     upcomingCalls,
     endedCalls,
@@ -20,64 +24,34 @@ export const useGetCalls = (
     canManageMeeting,
   } = useRoomMeetings();
 
-  const [callRecordings, setCallRecordings] = useState<CallRecording[]>([]);
+  const [callRecordings, setCallRecordings] = useState<roomRecordingType[]>([]);
+  const [recordingsError, setRecordingsError] = useState<string | null>(null);
   const [isRecordingsLoading, setIsRecordingsLoading] = useState(mode === "recordings");
   const [recordingsReloadNonce, setRecordingsReloadNonce] = useState(0);
-  const client = useStreamVideoClient();
-
-  // Stable key of candidate call IDs so background meeting polls don't re-hammer Stream recordings API
-  const recordingCandidateIdsKey = useMemo(
-    () =>
-      meetings
-        .slice(0, 20)
-        .map((m) => m.streamCallId)
-        .join(","),
-    [meetings]
-  );
 
   useEffect(() => {
-    if (mode !== "recordings") return;
+    if (mode !== "recordings" || !roomId) return;
     let cancelled = false;
 
     const loadRecordings = async () => {
-      if (!client) {
-        setIsRecordingsLoading(true);
-        return;
-      }
-      if (isMeetingsLoading) return;
-
-      const candidateIds = recordingCandidateIdsKey
-        ? recordingCandidateIdsKey.split(",").filter(Boolean)
-        : [];
-
-      if (candidateIds.length === 0) {
-        setCallRecordings([]);
-        setIsRecordingsLoading(false);
-        return;
-      }
-
       setIsRecordingsLoading(true);
+      setRecordingsError(null);
       try {
-        const allRecordings: CallRecording[] = [];
-        const chunkSize = 4;
-
-        for (let i = 0; i < candidateIds.length; i += chunkSize) {
-          if (cancelled) return;
-          const chunk = candidateIds.slice(i, i + chunkSize);
-          const results = await Promise.all(
-            chunk.map(async (streamCallId) => {
-              try {
-                const call = client.call("default", streamCallId);
-                const recResponse = await call.queryRecordings();
-                return recResponse.recordings || [];
-              } catch {
-                return [];
-              }
-            })
-          );
-          allRecordings.push(...results.flat());
+        // Authorized server-side recordings fetch (#23): verifies room membership on the server
+        // and avoids 20x client-side Stream API calls.
+        const res = await axios.get<{ recordings: roomRecordingType[] }>("/api/meeting", {
+          params: { roomId, scope: "recordings", _t: Date.now() },
+        });
+        if (!cancelled) {
+          setCallRecordings(res.data.recordings || []);
         }
-        if (!cancelled) setCallRecordings(allRecordings);
+      } catch (err: any) {
+        if (!cancelled) {
+          setCallRecordings([]);
+          setRecordingsError(
+            err?.response?.data?.message || "Could not load recordings right now."
+          );
+        }
       } finally {
         if (!cancelled) setIsRecordingsLoading(false);
       }
@@ -87,7 +61,7 @@ export const useGetCalls = (
     return () => {
       cancelled = true;
     };
-  }, [client, isMeetingsLoading, mode, recordingCandidateIdsKey, recordingsReloadNonce, reloadTrigger]);
+  }, [mode, roomId, recordingsReloadNonce, reloadTrigger]);
 
   const refreshCalls = useCallback(async () => {
     await refreshMeetings({ silent: true });
@@ -98,8 +72,7 @@ export const useGetCalls = (
 
   const isLoading =
     mode === "recordings"
-      ? isMeetingsLoading ||
-        (isRecordingsLoading && recordingsReloadNonce === 0 && reloadTrigger === 0)
+      ? isRecordingsLoading && recordingsReloadNonce === 0 && reloadTrigger === 0
       : isMeetingsLoading;
 
   return {
@@ -107,6 +80,7 @@ export const useGetCalls = (
     upcomingCalls,
     endedCalls,
     callRecordings,
+    recordingsError,
     isLoading,
     endingCallId,
     refreshCalls,

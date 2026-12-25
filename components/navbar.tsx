@@ -1,5 +1,6 @@
 "use client";
 
+import { MouseEvent } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
@@ -15,6 +16,7 @@ const Navbar = () => {
 
   const isHomePage = pathname === "/";
   const isUserPage = pathname === "/user" || Boolean(pathname?.startsWith("/user/"));
+  const isActiveMeetingRoute = Boolean(pathname?.includes("/meeting/"));
   const isAuthPage =
     pathname === "/login" ||
     Boolean(pathname?.startsWith("/login/")) ||
@@ -27,7 +29,20 @@ const Navbar = () => {
   const displayName = user?.name?.trim() || user?.email || "User";
   const initial = displayName.charAt(0).toUpperCase();
 
-  const handleSignOut = async () => {
+  const confirmLeaveMeetingNavigation = (event: MouseEvent<HTMLElement>) => {
+    if (!isActiveMeetingRoute) return true;
+    const confirmed = window.confirm(
+      "You are currently on a meeting screen. Leave this call page?"
+    );
+    if (!confirmed) {
+      event.preventDefault();
+      return false;
+    }
+    return true;
+  };
+
+  const handleSignOut = async (event: MouseEvent<HTMLButtonElement>) => {
+    if (!confirmLeaveMeetingNavigation(event)) return;
     broadcastAuthSync("sign-out");
     await signOut({ callbackUrl: "/login" });
   };
@@ -36,6 +51,7 @@ const Navbar = () => {
     <nav className="sticky top-0 z-50 flex h-20 w-full items-center justify-between gap-2 border-b border-white/5 bg-dark-1 px-3 py-3 sm:px-6 lg:px-10">
       <Link
         href="/"
+        onClick={confirmLeaveMeetingNavigation}
         className="flex shrink-0 items-center gap-1.5 sm:gap-2.5"
         aria-label="Confo home"
       >
@@ -75,7 +91,11 @@ const Navbar = () => {
           </div>
 
           {showMyRooms && (
-            <Link href={`/user/${user.id}`} className="shrink-0">
+            <Link
+              href={`/user/${user.id}`}
+              onClick={confirmLeaveMeetingNavigation}
+              className="shrink-0"
+            >
               <Button
                 variant="outline"
                 className="h-8 border-white/15 bg-dark-3 px-2.5 text-xs font-semibold text-white hover:bg-dark-4 hover:text-white sm:h-10 sm:px-4 sm:text-sm"
@@ -86,7 +106,7 @@ const Navbar = () => {
           )}
 
           <Button
-            onClick={() => void handleSignOut()}
+            onClick={(e) => void handleSignOut(e)}
             className="h-8 shrink-0 bg-sky-400 px-2.5 text-xs font-semibold text-slate-950 hover:bg-sky-500 sm:h-10 sm:px-4 sm:text-sm"
           >
             Sign out

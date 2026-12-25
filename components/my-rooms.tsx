@@ -138,7 +138,7 @@ const MyRooms = ({
       if (typeof document === "undefined" || document.visibilityState === "visible") {
         void fetchActiveMeetings();
       }
-    }, 6_000);
+    }, 30_000);
 
     const onFocus = () => {
       void fetchRooms(false);

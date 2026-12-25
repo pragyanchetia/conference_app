@@ -1,4 +1,5 @@
 import { ReactNode } from "react";
+import type { MeetingLifecycleStatus } from "@/lib/meeting-lifecycle";
 
 export type userType = {
   id: string;
@@ -36,6 +37,7 @@ export type meetingRecordType = {
   createdById: string | null;
   title: string;
   description: string | null;
+  status?: MeetingLifecycleStatus;
   startsAt: string;
   endedAt: string | null;
   createdBy?: meetingCreatorType | null;
@@ -43,6 +45,16 @@ export type meetingRecordType = {
     id: string;
     name: string;
   };
+};
+
+export type roomRecordingType = {
+  meetingId: string;
+  streamCallId: string;
+  meetingTitle: string;
+  filename: string;
+  url: string;
+  startTime: string | null;
+  endTime: string | null;
 };
 
 export interface HomeCardProps {

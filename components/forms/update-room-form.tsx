@@ -28,8 +28,9 @@ const formSchema = z.object({
   description: z
     .string()
     .trim()
-    .min(1, { message: "Description is required!" })
-    .max(500, { message: "Description must be under 500 characters." }),
+    .max(500, { message: "Description must be under 500 characters." })
+    .optional()
+    .default(""),
 });
 
 const UpdateRoomForm = ({
@@ -56,7 +57,7 @@ const UpdateRoomForm = ({
       await axios.put("/api/room?update=update-details", {
         id: room.id,
         name: values.name,
-        description: values.description,
+        description: values.description ?? "",
       });
       toast({ description: "Room details updated." });
       broadcastDataSync({ type: "room-updated", roomId: room.id });
@@ -95,7 +96,7 @@ const UpdateRoomForm = ({
           render={({ field }) => (
             <FormItem>
               <FormLabel className="text-xs font-bold uppercase text-slate-300">
-                Room Description
+                Room Description <span className="font-normal lowercase text-slate-400">(optional)</span>
               </FormLabel>
               <FormControl>
                 <Input

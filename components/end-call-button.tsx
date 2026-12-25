@@ -10,12 +10,16 @@ import { useRoomMeetings } from "@/providers/room-meetings-provider";
 export interface EndCallProps {
   roomId: string;
   meetingRecord?: meetingRecordType | null;
-  onHostExitAndEnd?: (toastMessage?: string) => Promise<void>;
+  onHostEndForEveryone?: (toastMessage?: string) => Promise<void>;
   onleave: boolean;
   setOnLeave: (onleave: boolean) => void;
 }
 
-const EndCallButton = ({ meetingRecord, onHostExitAndEnd, setOnLeave }: EndCallProps) => {
+const EndCallButton = ({
+  meetingRecord,
+  onHostEndForEveryone,
+  setOnLeave,
+}: EndCallProps) => {
   const call = useCall();
   const { roomAdminId, endMeeting } = useRoomMeetings();
   const [isEnding, setIsEnding] = useState(false);
@@ -41,8 +45,8 @@ const EndCallButton = ({ meetingRecord, onHostExitAndEnd, setOnLeave }: EndCallP
     if (isEnding) return;
     setIsEnding(true);
     try {
-      if (isMeetingHost && onHostExitAndEnd) {
-        await onHostExitAndEnd("Meeting ended for everyone");
+      if (isMeetingHost && onHostEndForEveryone) {
+        await onHostEndForEveryone("Meeting ended for everyone");
         return;
       }
       const ok = await endMeeting(call.id);

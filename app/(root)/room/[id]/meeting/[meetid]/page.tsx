@@ -14,11 +14,9 @@ import { meetingRecordType } from "@/components/data-for-lists/data-list";
 import { toast } from "@/components/ui/use-toast";
 import { useGetCallById } from "@/hooks/useGetCallById";
 import useUser from "@/hooks/useUser";
+import { isMeetingJoinable } from "@/lib/meeting-lifecycle";
 import { useRoomMeetings } from "@/providers/room-meetings-provider";
-import { buildMeetingUrl, endMeetingKeepalive } from "@/lib/share-meeting";
-
-// Module-level timer map prevents React 18 Strict Mode's immediate remount cycle from prematurely ending a call
-const pendingHostExitTimers = new Map<string, ReturnType<typeof setTimeout>>();
+import { buildMeetingUrl } from "@/lib/share-meeting";
 
 function stopLocalMediaPreview(call: Call | undefined) {
   if (!call) return;
@@ -30,12 +28,13 @@ const MeetingPage = () => {
   const params = useParams();
   const router = useRouter();
   const { user } = useUser();
-  const { meetings, endMeeting } = useRoomMeetings();
+  const { meetings, endMeeting, refreshMeetings } = useRoomMeetings();
 
   const roomId = Array.isArray(params.id) ? params.id[0] : String(params.id ?? "");
   const meetingId = Array.isArray(params.meetid) ? params.meetid[0] : String(params.meetid ?? "");
 
   const [isAuthorizedCall, setIsAuthorizedCall] = useState<boolean | null>(null);
+  const [authDenyReason, setAuthDenyReason] = useState<string | null>(null);
   const [meetingRecord, setMeetingRecord] = useState<meetingRecordType | null>(null);
 
   const cachedMeeting = useMemo(
@@ -44,10 +43,11 @@ const MeetingPage = () => {
   );
   const effectiveMeeting = meetingRecord ?? cachedMeeting;
 
-  // Only suppress initial Stream load before entering setup if the meeting was ALREADY ended on entry
   const [wasAlreadyEndedOnEntry, setWasAlreadyEndedOnEntry] = useState(false);
   const shouldLoadStreamCall = isAuthorizedCall === true && !wasAlreadyEndedOnEntry;
-  const { call, isCallLoading } = useGetCallById(shouldLoadStreamCall ? meetingId : "");
+  const { call, isCallLoading, callError, reloadCall } = useGetCallById(
+    shouldLoadStreamCall ? meetingId : ""
+  );
 
   const [isSetupComplete, setIsSetupComplete] = useState(false);
   const [hasLeft, setHasLeft] = useState(false);
@@ -63,43 +63,47 @@ const MeetingPage = () => {
     return false;
   }, [call?.state?.createdBy?.id, effectiveMeeting?.createdById, user?.id]);
 
-  // Refs keep latest values accessible inside unmount & pagehide listeners without re-triggering effects
-  const isMeetingHostRef = useRef(isMeetingHost);
-  const hasAutoEndedOrExplicitlyEndedRef = useRef(false);
-  const wasAlreadyEndedRef = useRef(false);
   const callRef = useRef<Call | undefined>(call);
-  const endMeetingRef = useRef(endMeeting);
-
-  useEffect(() => {
-    isMeetingHostRef.current = isMeetingHost;
-  }, [isMeetingHost]);
+  const hasEndedExplicitlyRef = useRef(false);
 
   useEffect(() => {
     callRef.current = call;
   }, [call]);
 
-  useEffect(() => {
-    endMeetingRef.current = endMeeting;
-  }, [endMeeting]);
-
+  // Initial server-side verification of room membership and meeting lifecycle state (#9, #19)
   useEffect(() => {
     let cancelled = false;
     const verifyMeetingBelongsToRoom = async () => {
       try {
-        const res = await axios.get<{ meeting: meetingRecordType }>("/api/meeting", {
+        const res = await axios.get<{
+          meeting: meetingRecordType;
+          joinable?: boolean;
+        }>("/api/meeting", {
           params: { roomId, callId: meetingId, _t: Date.now() },
         });
         if (!cancelled) {
           const fetched = res.data.meeting;
           setMeetingRecord(fetched);
-          if (fetched?.endedAt) {
-            wasAlreadyEndedRef.current = true;
+          const joinable =
+            typeof res.data.joinable === "boolean"
+              ? res.data.joinable
+              : isMeetingJoinable(fetched);
+          if (!joinable || fetched?.endedAt) {
             setWasAlreadyEndedOnEntry(true);
           }
+          setAuthDenyReason(null);
           setIsAuthorizedCall(true);
         }
-      } catch {
-        if (!cancelled) setIsAuthorizedCall(false);
+      } catch (err: any) {
+        if (!cancelled) {
+          const status = err?.response?.status;
+          setAuthDenyReason(
+            status === 403
+              ? "You are no longer a member of this room."
+              : "This meeting was not found or does not belong to this room."
+          );
+          setIsAuthorizedCall(false);
+        }
       }
     };
     if (roomId && meetingId) void verifyMeetingBelongsToRoom();
@@ -108,87 +112,101 @@ const MeetingPage = () => {
     };
   }, [roomId, meetingId]);
 
-  // Explicit host exit handler (used by Waiting Room Back button, Active Call Leave button, and End Call button)
-  const handleHostExitAndEnd = useCallback(
-    async (toastMessage = "You left — meeting ended for everyone.") => {
-      if (hasAutoEndedOrExplicitlyEndedRef.current) {
+  // Clean up local camera/mic hardware handles on unmount WITHOUT destroying the live meeting
+  // so browser refresh (F5), transient disconnects, or lobby exits are completely non-destructive (#6, #10, #30).
+  useEffect(() => {
+    return () => {
+      stopLocalMediaPreview(callRef.current);
+    };
+  }, []);
+
+  // Re-validate on the server right before joining from the lobby (#9, #25)
+  const verifyCanJoinOnServer = useCallback(async (): Promise<{
+    allowed: boolean;
+    reason?: string;
+  }> => {
+    try {
+      const res = await axios.get<{
+        meeting: meetingRecordType;
+        joinable?: boolean;
+      }>("/api/meeting", {
+        params: { roomId, callId: meetingId, _t: Date.now() },
+      });
+      const fetched = res.data.meeting;
+      setMeetingRecord(fetched);
+      const joinable =
+        typeof res.data.joinable === "boolean"
+          ? res.data.joinable
+          : isMeetingJoinable(fetched);
+      if (!joinable || fetched?.endedAt) {
+        setWasAlreadyEndedOnEntry(true);
+        return {
+          allowed: false,
+          reason: "This meeting has already ended.",
+        };
+      }
+      return { allowed: true };
+    } catch (err: any) {
+      const status = err?.response?.status;
+      if (status === 403) {
+        setIsAuthorizedCall(false);
+        setAuthDenyReason("Your membership in this room was revoked.");
+        return {
+          allowed: false,
+          reason: "You are no longer a member of this room.",
+        };
+      }
+      return {
+        allowed: false,
+        reason: err?.response?.data?.message || "Could not verify meeting state. Please retry.",
+      };
+    }
+  }, [meetingId, roomId]);
+
+  // Promote SCHEDULED -> LIVE in MySQL once a member actually joins the call (#17)
+  const handleJoinedCall = useCallback(() => {
+    setIsSetupComplete(true);
+    void axios
+      .patch("/api/meeting", {
+        roomId,
+        streamCallId: meetingId,
+        action: "activate",
+      })
+      .then((res) => {
+        if (res.data?.meeting) setMeetingRecord(res.data.meeting);
+      })
+      .catch(() => undefined);
+  }, [meetingId, roomId]);
+
+  // Explicit "End Meeting for Everyone" action (only invoked when host/admin confirms ending) (#10, #20)
+  const handleEndForEveryone = useCallback(
+    async (toastMessage = "Meeting ended for everyone.") => {
+      if (hasEndedExplicitlyRef.current) {
         setHasLeft(true);
         return;
       }
-      hasAutoEndedOrExplicitlyEndedRef.current = true;
+      hasEndedExplicitlyRef.current = true;
       stopLocalMediaPreview(callRef.current);
 
-      await endMeetingRef.current(meetingId, { keepalive: true, silentError: true });
+      const ok = await endMeeting(meetingId);
+      if (!ok) {
+        hasEndedExplicitlyRef.current = false;
+        return;
+      }
       await callRef.current?.endCall().catch(() => undefined);
 
       toast({ title: toastMessage });
       setHasLeft(true);
     },
-    [meetingId]
+    [endMeeting, meetingId]
   );
 
-  const handleParticipantExit = useCallback(() => {
+  // Non-destructive Leave: leaves local session while allowing remaining participants to continue (#10)
+  const handleLeaveWithoutEnding = useCallback(() => {
     stopLocalMediaPreview(callRef.current);
+    void refreshMeetings({ silent: true });
     setHasLeft(true);
-  }, []);
-
-  // Automatically end the meeting if the host backs out (Browser Back / route change) or closes the tab,
-  // whether they are in the Waiting Room (MeetingSetup) or inside the Active Call (MeetingRoom).
-  useEffect(() => {
-    if (!roomId || !meetingId) return;
-
-    // Cancel any pending Strict-Mode unmount timer if this component immediately remounted
-    const existingTimer = pendingHostExitTimers.get(meetingId);
-    if (existingTimer) {
-      clearTimeout(existingTimer);
-      pendingHostExitTimers.delete(meetingId);
-    }
-
-    const handlePageHide = () => {
-      if (
-        !isMeetingHostRef.current ||
-        hasAutoEndedOrExplicitlyEndedRef.current ||
-        wasAlreadyEndedRef.current
-      ) {
-        return;
-      }
-      hasAutoEndedOrExplicitlyEndedRef.current = true;
-      stopLocalMediaPreview(callRef.current);
-      void endMeetingKeepalive(roomId, meetingId).catch(() => undefined);
-    };
-
-    window.addEventListener("pagehide", handlePageHide);
-
-    return () => {
-      window.removeEventListener("pagehide", handlePageHide);
-      stopLocalMediaPreview(callRef.current);
-
-      if (
-        !isMeetingHostRef.current ||
-        hasAutoEndedOrExplicitlyEndedRef.current ||
-        wasAlreadyEndedRef.current
-      ) {
-        return;
-      }
-
-      const timer = setTimeout(() => {
-        pendingHostExitTimers.delete(meetingId);
-        if (hasAutoEndedOrExplicitlyEndedRef.current || wasAlreadyEndedRef.current) return;
-        hasAutoEndedOrExplicitlyEndedRef.current = true;
-
-        void endMeetingRef
-          .current(meetingId, { keepalive: true, silentError: true })
-          .then((ended) => {
-            if (ended) {
-              toast({ title: "Host left — meeting ended automatically." });
-            }
-          });
-        void callRef.current?.endCall().catch(() => undefined);
-      }, 80);
-
-      pendingHostExitTimers.set(meetingId, timer);
-    };
-  }, [roomId, meetingId]);
+  }, [refreshMeetings]);
 
   useEffect(() => {
     if (hasLeft) router.push(`/room/${roomId}`);
@@ -198,18 +216,29 @@ const MeetingPage = () => {
 
   if (!isAuthorizedCall) {
     return (
-      <Alert className="m-6 border-red-400/30 bg-dark-1 text-white">
-        <AlertTitle>This meeting was not found or does not belong to this room.</AlertTitle>
-      </Alert>
+      <div className="mx-auto my-12 max-w-lg space-y-4 px-4">
+        <Alert className="border-red-400/30 bg-dark-1 text-white">
+          <AlertTitle>
+            {authDenyReason || "This meeting was not found or does not belong to this room."}
+          </AlertTitle>
+        </Alert>
+        <div className="flex justify-center">
+          <Link href={user?.id ? `/user/${user.id}` : "/"}>
+            <Button className="bg-sky-400 font-semibold text-dark-2 hover:bg-sky-500">
+              Back to My Rooms
+            </Button>
+          </Link>
+        </div>
+      </div>
     );
   }
 
-  if (wasAlreadyEndedOnEntry && effectiveMeeting?.endedAt) {
+  if (wasAlreadyEndedOnEntry || effectiveMeeting?.endedAt || effectiveMeeting?.status === "ENDED" || effectiveMeeting?.status === "CANCELLED") {
     return (
       <div className="mx-auto my-16 max-w-lg rounded-2xl border border-white/10 bg-dark-1 p-8 text-center text-white shadow-xl">
         <h1 className="text-2xl font-bold">This meeting has ended</h1>
         <p className="mt-2 text-sm text-slate-400">
-          {effectiveMeeting.title} was ended by the host and moved to Previous Meetings.
+          {effectiveMeeting?.title || "This meeting"} is closed and no longer accepting participants.
         </p>
         <div className="mt-6 flex flex-wrap justify-center gap-3">
           <Link href={`/room/${roomId}/previous/${meetingId}`}>
@@ -227,9 +256,24 @@ const MeetingPage = () => {
 
   if (!call) {
     return (
-      <p className="p-8 text-center text-xl font-semibold text-white">
-        This meeting could not be loaded from the video service.
-      </p>
+      <div className="mx-auto my-16 max-w-lg rounded-2xl border border-amber-400/20 bg-dark-1 p-8 text-center text-white shadow-xl">
+        <h1 className="text-xl font-bold">Could not connect to the video service</h1>
+        <p className="mt-2 text-sm text-slate-400">
+          {callError || "A temporary network or video service issue prevented loading this call."}
+        </p>
+        <div className="mt-6 flex flex-wrap justify-center gap-3">
+          <Button
+            type="button"
+            onClick={reloadCall}
+            className="bg-sky-400 font-semibold text-dark-2 hover:bg-sky-500"
+          >
+            Retry Connection
+          </Button>
+          <Link href={`/room/${roomId}`}>
+            <Button className="bg-dark-3 text-white hover:bg-dark-4">Back to Room</Button>
+          </Link>
+        </div>
+      </div>
     );
   }
 
@@ -251,14 +295,15 @@ const MeetingPage = () => {
         <StreamTheme>
           {!isSetupComplete ? (
             <MeetingSetup
-              setIsSetupComplete={setIsSetupComplete}
+              onJoinedCall={handleJoinedCall}
+              onVerifyBeforeJoin={verifyCanJoinOnServer}
               meetingLink={link}
               meetingTitle={title}
               isMeetingHost={isMeetingHost}
-              onHostExitAndEnd={() =>
-                handleHostExitAndEnd("Left waiting room — meeting ended for everyone.")
+              onEndForEveryone={() =>
+                handleEndForEveryone("Meeting cancelled and ended for everyone.")
               }
-              onParticipantExit={handleParticipantExit}
+              onExitLobby={handleLeaveWithoutEnding}
             />
           ) : (
             <MeetingRoom
@@ -267,7 +312,7 @@ const MeetingPage = () => {
               meetingTitle={title}
               meetingRecord={effectiveMeeting}
               isMeetingHost={isMeetingHost}
-              onHostExitAndEnd={handleHostExitAndEnd}
+              onHostEndForEveryone={handleEndForEveryone}
               onleave={hasLeft}
               setOnLeave={setHasLeft}
             />

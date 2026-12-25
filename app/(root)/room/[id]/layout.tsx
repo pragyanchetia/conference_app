@@ -17,7 +17,9 @@ const RoomLayout = async ({
 }>) => {
   const profile = await currentProfile();
   if (!profile) {
-    redirect(`/login?callbackUrl=${encodeURIComponent(`/room/${params.id}`)}`);
+    redirect(
+      `/api/auth/clear-session?callbackUrl=${encodeURIComponent(`/room/${params.id}`)}`
+    );
   }
 
   const room = await currentRoom(params.id);

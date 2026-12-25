@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import axios from "axios";
 import { useParams, useRouter } from "next/navigation";
-import { KeyRound, LogOut, ShieldOff, UserCog, UserMinus } from "lucide-react";
+import { Crown, KeyRound, LogOut, ShieldOff, UserCog, UserMinus } from "lucide-react";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -21,10 +21,12 @@ import { toast } from "./ui/use-toast";
 
 const MemberCore = ({
   onInviteRotated,
+  onAdminTransferred,
   onMembersLoaded,
   refreshSignal = 0,
 }: {
   onInviteRotated?: (newCode: string | null) => void;
+  onAdminTransferred?: (newAdminId: string) => void;
   onMembersLoaded?: (members: userType[], adminId: string | null) => void;
   refreshSignal?: number;
 }) => {
@@ -105,6 +107,39 @@ const MemberCore = ({
       toast({
         description:
           error?.response?.data?.message || "Could not update invite code access.",
+      });
+    } finally {
+      setUpdatingAccessUserId(null);
+    }
+  };
+
+  const handleTransferAdmin = async (member: userType) => {
+    if (updatingAccessUserId) return;
+    const label = member.name || member.email || "this member";
+    const confirmed = window.confirm(
+      `Transfer room admin ownership to ${label}? You will become a regular member.`
+    );
+    if (!confirmed) return;
+
+    setUpdatingAccessUserId(member.id);
+    try {
+      const res = await axios.patch("/api/member", {
+        id: roomId,
+        userId: member.id,
+        action: "transfer-admin",
+      });
+      setAdminId(member.id);
+      onAdminTransferred?.(member.id);
+      await loadMembers();
+      broadcastDataSync({ type: "room-updated", roomId });
+      broadcastDataSync({ type: "members-changed", roomId });
+      router.refresh();
+      toast({
+        description: res.data?.message || `Admin ownership transferred to ${label}.`,
+      });
+    } catch (error: any) {
+      toast({
+        description: error?.response?.data?.message || "Could not transfer admin ownership.",
       });
     } finally {
       setUpdatingAccessUserId(null);
@@ -203,6 +238,15 @@ const MemberCore = ({
                         </>
                       )}
                     </DropdownMenuItem>
+                    <DropdownMenuItem
+                      disabled={updatingAccessUserId === member.id}
+                      onClick={() => void handleTransferAdmin(member)}
+                      className="cursor-pointer focus:bg-dark-4 focus:text-white"
+                    >
+                      <Crown size={15} className="mr-2 text-amber-300" />
+                      Transfer admin ownership
+                    </DropdownMenuItem>
+                    <DropdownMenuSeparator className="bg-white/10" />
                     <DropdownMenuItem
                       onClick={() => void handleRemove(member.id)}
                       className="cursor-pointer text-red-300 focus:bg-dark-4 focus:text-red-300"

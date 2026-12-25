@@ -2,6 +2,9 @@ import { Prisma } from "@prisma/client";
 import { currentProfile } from "@/lib/current-profile";
 import { db } from "@/lib/db";
 import { getApprovedInviteRoomIds } from "@/lib/invite-access";
+import { getRequestId, logger } from "@/lib/logger";
+import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
+import { withRetry } from "@/lib/retry";
 import { getStreamServerClient } from "@/lib/stream-server";
 import { NextRequest, NextResponse } from "next/server";
 
@@ -12,7 +15,10 @@ const NO_STORE_HEADERS = {
 };
 
 const unauthorized = () =>
-  NextResponse.json({ message: "Please log in first." }, { status: 401, headers: NO_STORE_HEADERS });
+  NextResponse.json(
+    { message: "Please log in first." },
+    { status: 401, headers: NO_STORE_HEADERS }
+  );
 const forbidden = () =>
   NextResponse.json(
     { message: "You do not have permission to do that." },
@@ -37,6 +43,7 @@ async function isRoomAdmin(roomId: string, userId: string) {
 }
 
 export async function GET(request: NextRequest) {
+  const requestId = getRequestId(request.headers);
   try {
     const profile = await currentProfile();
     if (!profile) return unauthorized();
@@ -113,7 +120,7 @@ export async function GET(request: NextRequest) {
       { headers: NO_STORE_HEADERS }
     );
   } catch (error) {
-    console.error("[ROOM_GET]", error);
+    logger.error("room.get_failed", { requestId, operation: "ROOM_GET" }, error);
     return NextResponse.json(
       { message: "Could not load rooms." },
       { status: 500, headers: NO_STORE_HEADERS }
@@ -122,9 +129,21 @@ export async function GET(request: NextRequest) {
 }
 
 export async function POST(request: NextRequest) {
+  const requestId = getRequestId(request.headers);
   try {
     const profile = await currentProfile();
     if (!profile) return unauthorized();
+
+    const rate = await checkRateLimit(`room-create:${profile.id}`, 10, 15 * 60 * 1000);
+    if (!rate.allowed) {
+      return NextResponse.json(
+        { message: "Too many rooms created recently. Please try again later." },
+        {
+          status: 429,
+          headers: { ...NO_STORE_HEADERS, "Retry-After": String(rate.retryAfterSeconds) },
+        }
+      );
+    }
 
     const body = await parseJsonBody(request);
     if (!body) return NextResponse.json({ message: "Invalid JSON payload." }, { status: 400 });
@@ -158,6 +177,7 @@ export async function POST(request: NextRequest) {
         _count: { select: { user: true } },
       },
     });
+    logger.info("room.created", { requestId, userId: profile.id, roomId: room.id });
     return NextResponse.json(
       {
         id: room.id,
@@ -171,12 +191,13 @@ export async function POST(request: NextRequest) {
       { status: 201 }
     );
   } catch (error) {
-    console.error("[ROOM_POST]", error);
+    logger.error("room.post_failed", { requestId, operation: "ROOM_POST" }, error);
     return NextResponse.json({ message: "Could not create room." }, { status: 500 });
   }
 }
 
 export async function PUT(request: NextRequest) {
+  const requestId = getRequestId(request.headers);
   try {
     const profile = await currentProfile();
     if (!profile) return unauthorized();
@@ -186,16 +207,37 @@ export async function PUT(request: NextRequest) {
     if (!body) return NextResponse.json({ message: "Invalid JSON payload." }, { status: 400 });
 
     if (updateType === "join-room") {
+      // Protect invite codes against brute-force guessing per IP and per account (#24)
+      const ip = getClientIp(request.headers);
+      const [ipRate, userRate] = await Promise.all([
+        checkRateLimit(`join-room-ip:${ip}`, 15, 15 * 60 * 1000),
+        checkRateLimit(`join-room-user:${profile.id}`, 10, 15 * 60 * 1000),
+      ]);
+      if (!ipRate.allowed || !userRate.allowed) {
+        const retryAfter = Math.max(ipRate.retryAfterSeconds, userRate.retryAfterSeconds);
+        return NextResponse.json(
+          { message: "Too many invite code attempts. Please try again later." },
+          {
+            status: 429,
+            headers: { ...NO_STORE_HEADERS, "Retry-After": String(retryAfter) },
+          }
+        );
+      }
+
       const inviteCode =
         typeof body.inviteCode === "string"
           ? body.inviteCode.trim()
           : typeof body.InviteCode === "string"
           ? body.InviteCode.trim()
           : "";
-      if (!inviteCode) return NextResponse.json({ message: "Invite code is required." }, { status: 400 });
+      if (!inviteCode || inviteCode.length > 128) {
+        return NextResponse.json({ message: "Invite code is required." }, { status: 400 });
+      }
 
       const room = await db.room.findUnique({ where: { inviteCode } });
-      if (!room) return NextResponse.json({ message: "That invite code was not found." }, { status: 404 });
+      if (!room) {
+        return NextResponse.json({ message: "That invite code was not found." }, { status: 404 });
+      }
 
       const alreadyMember = await db.room.findFirst({
         where: { id: room.id, user: { some: { id: profile.id } } },
@@ -209,22 +251,38 @@ export async function PUT(request: NextRequest) {
         select: { id: true, name: true, description: true, admin: true },
       });
 
-      // Add newly joined member to any upcoming/active Stream calls in this room
+      // Add newly joined (or re-invited) member to upcoming/active Stream calls in this room
       const streamClient = getStreamServerClient();
       if (streamClient) {
+        await streamClient
+          .upsertUsers({
+            users: {
+              [profile.id]: {
+                id: profile.id,
+                name: profile.name || profile.email || profile.id,
+                image: profile.image || undefined,
+              },
+            },
+          })
+          .catch(() => undefined);
+
         const activeMeetings = await db.meeting.findMany({
           where: { roomId: room.id, endedAt: null },
           select: { streamCallId: true },
         });
         await Promise.allSettled(
-          activeMeetings.map((m) =>
-            streamClient.video
-              .call("default", m.streamCallId)
-              .updateCallMembers({ update_members: [{ user_id: profile.id }] })
-          )
+          activeMeetings.map(async (m) => {
+            const call = streamClient.video.call("default", m.streamCallId);
+            await call.unblockUser({ user_id: profile.id }).catch(() => undefined);
+            await withRetry(
+              () => call.updateCallMembers({ update_members: [{ user_id: profile.id }] }),
+              { maxAttempts: 2, baseDelayMs: 150 }
+            );
+          })
         );
       }
 
+      logger.info("room.member_joined", { requestId, userId: profile.id, roomId: room.id });
       return NextResponse.json(joined);
     }
 
@@ -242,7 +300,8 @@ export async function PUT(request: NextRequest) {
           : typeof body.Description === "string"
           ? body.Description.trim()
           : "";
-      if (!id || !name) return NextResponse.json({ message: "Room ID and name are required." }, { status: 400 });
+      if (!id || !name)
+        return NextResponse.json({ message: "Room ID and name are required." }, { status: 400 });
       if (name.length > 80 || description.length > 2000) {
         return NextResponse.json({ message: "Room details are too long." }, { status: 400 });
       }
@@ -255,7 +314,6 @@ export async function PUT(request: NextRequest) {
     if (updateType === "regenerate-invite") {
       const id = typeof body.id === "string" ? body.id : "";
       if (!id) return NextResponse.json({ message: "Room ID is required." }, { status: 400 });
-      // Strictly enforce that ONLY the room admin can rotate/change the invite code
       if (!(await isRoomAdmin(id, profile.id))) {
         return NextResponse.json(
           { message: "Only the room admin can change the invite code." },
@@ -268,12 +326,13 @@ export async function PUT(request: NextRequest) {
         data: { inviteCode: crypto.randomUUID() },
         select: { id: true, inviteCode: true },
       });
+      logger.info("room.invite_rotated", { requestId, userId: profile.id, roomId: id });
       return NextResponse.json(room);
     }
 
     return NextResponse.json({ message: "Invalid update type." }, { status: 400 });
   } catch (error) {
-    console.error("[ROOM_PUT]", error);
+    logger.error("room.put_failed", { requestId, operation: "ROOM_PUT" }, error);
     if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") {
       return NextResponse.json({ message: "Conflict while updating room." }, { status: 409 });
     }
@@ -282,6 +341,7 @@ export async function PUT(request: NextRequest) {
 }
 
 export async function DELETE(request: NextRequest) {
+  const requestId = getRequestId(request.headers);
   try {
     const profile = await currentProfile();
     if (!profile) return unauthorized();
@@ -294,24 +354,30 @@ export async function DELETE(request: NextRequest) {
     if (!id) return NextResponse.json({ message: "Room ID is required." }, { status: 400 });
     if (!(await isRoomAdmin(id, profile.id))) return forbidden();
 
-    // Fetch associated Stream call IDs before deleting room in DB so we can clean them up in Stream
-    const meetings = await db.meeting.findMany({
-      where: { roomId: id },
+    // Fetch only active/unended Stream calls before deleting room in DB
+    const activeMeetings = await db.meeting.findMany({
+      where: { roomId: id, endedAt: null },
       select: { streamCallId: true },
     });
 
     await db.room.delete({ where: { id } });
 
     const streamClient = getStreamServerClient();
-    if (streamClient && meetings.length > 0) {
+    if (streamClient && activeMeetings.length > 0) {
       await Promise.allSettled(
-        meetings.map((m) => streamClient.video.call("default", m.streamCallId).endCall())
+        activeMeetings.map((m) =>
+          withRetry(
+            () => streamClient.video.call("default", m.streamCallId).endCall(),
+            { maxAttempts: 2, baseDelayMs: 150 }
+          )
+        )
       );
     }
 
+    logger.info("room.deleted", { requestId, userId: profile.id, roomId: id });
     return NextResponse.json({ message: "Room deleted successfully." });
   } catch (error) {
-    console.error("[ROOM_DELETE]", error);
+    logger.error("room.delete_failed", { requestId, operation: "ROOM_DELETE" }, error);
     return NextResponse.json({ message: "Could not delete the room." }, { status: 500 });
   }
 }

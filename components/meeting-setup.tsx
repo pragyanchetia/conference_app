@@ -1,32 +1,67 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   DeviceSettings,
   VideoPreview,
   useCall,
   useCallStateHooks,
 } from "@stream-io/video-react-sdk";
-import { ArrowLeft, Check, Copy, Share2 } from "lucide-react";
+import { ArrowLeft, Check, Copy, PhoneOff, RefreshCw, Share2 } from "lucide-react";
 import { Button } from "./ui/button";
 import { toast } from "./ui/use-toast";
 import { useRoomMeetings } from "@/providers/room-meetings-provider";
 import { copyTextToClipboard, shareOrCopyMeetingLink } from "@/lib/share-meeting";
 
+function describeMediaDeviceError(error: unknown): string {
+  const err = error as { name?: string; message?: string } | undefined;
+  const name = String(err?.name ?? "");
+  const msg = String(err?.message ?? "").toLowerCase();
+
+  if (
+    name === "NotAllowedError" ||
+    name === "PermissionDeniedError" ||
+    name === "SecurityError" ||
+    msg.includes("permission") ||
+    msg.includes("denied")
+  ) {
+    return "Camera or microphone permission is blocked. Allow access using the browser's address-bar permission icon, then click Retry Devices (or join muted).";
+  }
+  if (
+    name === "NotFoundError" ||
+    name === "DevicesNotFoundError" ||
+    msg.includes("not found") ||
+    msg.includes("requested device not found")
+  ) {
+    return "No camera or microphone was detected on this device. Connect a headset/webcam and click Retry Devices, or join with mic & camera off.";
+  }
+  if (
+    name === "NotReadableError" ||
+    name === "TrackStartError" ||
+    msg.includes("in use") ||
+    msg.includes("could not start")
+  ) {
+    return "Your camera or microphone is currently in use by another application. Close the other app and click Retry Devices, or join muted.";
+  }
+  return "Could not initialize camera or microphone. You can click Retry Devices or still join muted.";
+}
+
 const MeetingSetup = ({
-  setIsSetupComplete,
+  onJoinedCall,
+  onVerifyBeforeJoin,
   meetingLink,
   meetingTitle,
   isMeetingHost,
-  onHostExitAndEnd,
-  onParticipantExit,
+  onEndForEveryone,
+  onExitLobby,
 }: {
-  setIsSetupComplete: (value: boolean) => void;
+  onJoinedCall: () => void;
+  onVerifyBeforeJoin: () => Promise<{ allowed: boolean; reason?: string }>;
   meetingLink: string;
   meetingTitle?: string;
   isMeetingHost: boolean;
-  onHostExitAndEnd: () => Promise<void>;
-  onParticipantExit: () => void;
+  onEndForEveryone: () => Promise<void>;
+  onExitLobby: () => void;
 }) => {
   const call = useCall();
   const { meetings, refreshMeetings } = useRoomMeetings();
@@ -35,7 +70,9 @@ const MeetingSetup = ({
 
   const [isMicCamToggleOn, setIsMicCamToggleOn] = useState(false);
   const [isJoining, setIsJoining] = useState(false);
-  const [isLeaving, setIsLeaving] = useState(false);
+  const [isEnding, setIsEnding] = useState(false);
+  const [isRetryingDevices, setIsRetryingDevices] = useState(false);
+  const [deviceRetryNonce, setDeviceRetryNonce] = useState(0);
   const [copied, setCopied] = useState(false);
   const [deviceWarning, setDeviceWarning] = useState<string | null>(null);
   const hasRemoteEndedRef = useRef(false);
@@ -54,19 +91,21 @@ const MeetingSetup = ({
             call.camera.enable(),
             call.microphone.enable(),
           ]);
-          const rejected = results.some((r) => r.status === "rejected");
+          const rejected = results.find(
+            (r): r is PromiseRejectedResult => r.status === "rejected"
+          );
           if (!cancelled && rejected) {
-            setDeviceWarning(
-              "Camera or microphone permission was unavailable. You can still join with devices muted."
-            );
+            setDeviceWarning(describeMediaDeviceError(rejected.reason));
           } else if (!cancelled) {
             setDeviceWarning(null);
           }
         }
-      } catch {
+      } catch (err) {
         if (!cancelled) {
-          setDeviceWarning("Could not access audio/video devices. Joining muted.");
+          setDeviceWarning(describeMediaDeviceError(err));
         }
+      } finally {
+        if (!cancelled) setIsRetryingDevices(false);
       }
     };
 
@@ -74,34 +113,39 @@ const MeetingSetup = ({
     return () => {
       cancelled = true;
     };
-  }, [isMicCamToggleOn, call]);
+  }, [isMicCamToggleOn, call, deviceRetryNonce]);
 
-  // If a non-host participant is in the waiting room and the host backs out / ends the meeting,
-  // exit the waiting room automatically across devices.
+  const handleRetryDevices = useCallback(() => {
+    setIsRetryingDevices(true);
+    setIsMicCamToggleOn(false);
+    setDeviceRetryNonce((n) => n + 1);
+  }, []);
+
+  // If another authorized user ends the meeting while we are in the lobby, exit cleanly
   useEffect(() => {
-    if (!call || isMeetingHost) return;
+    if (!call) return;
     const unsubscribe = call.on("call.ended", () => {
       if (hasRemoteEndedRef.current) return;
       hasRemoteEndedRef.current = true;
-      toast({ title: "The host ended this meeting." });
+      toast({ title: "This meeting has ended." });
       void refreshMeetings({ silent: true });
-      onParticipantExit();
+      onExitLobby();
     });
     return () => {
       unsubscribe();
     };
-  }, [call, isMeetingHost, onParticipantExit, refreshMeetings]);
+  }, [call, onExitLobby, refreshMeetings]);
 
   const syncedEndedAt = meetings.find((m) => m.streamCallId === call?.id)?.endedAt;
   useEffect(() => {
-    if (isMeetingHost || hasRemoteEndedRef.current) return;
+    if (hasRemoteEndedRef.current) return;
     if (callEndedAt || syncedEndedAt) {
       hasRemoteEndedRef.current = true;
-      toast({ title: "The host ended this meeting." });
+      toast({ title: "This meeting has ended." });
       void refreshMeetings({ silent: true });
-      onParticipantExit();
+      onExitLobby();
     }
-  }, [callEndedAt, isMeetingHost, onParticipantExit, refreshMeetings, syncedEndedAt]);
+  }, [callEndedAt, onExitLobby, refreshMeetings, syncedEndedAt]);
 
   if (!call) {
     throw new Error("useStreamCall must be used within StreamCall component");
@@ -109,32 +153,31 @@ const MeetingSetup = ({
 
   return (
     <div className="flex min-h-[calc(100vh-7rem)] w-full flex-col items-center justify-center gap-4 px-4 py-6 text-white">
-      <div className="flex w-full max-w-[520px] items-center justify-between">
+      <div className="flex w-full max-w-[520px] flex-wrap items-center justify-between gap-2">
         <button
           type="button"
-          disabled={isLeaving || isJoining}
-          onClick={async () => {
-            if (isLeaving) return;
-            setIsLeaving(true);
-            if (isMeetingHost) {
-              await onHostExitAndEnd();
-            } else {
-              onParticipantExit();
-            }
-          }}
+          disabled={isEnding || isJoining}
+          onClick={onExitLobby}
           className="inline-flex items-center gap-1.5 rounded-lg bg-dark-1 px-3 py-2 text-xs font-semibold text-slate-300 transition hover:bg-dark-3 hover:text-white disabled:opacity-50"
         >
           <ArrowLeft size={15} />
-          {isMeetingHost
-            ? isLeaving
-              ? "Ending meeting..."
-              : "Back to Room (End Meeting)"
-            : "Back to Room"}
+          Back to Room
         </button>
         {isMeetingHost && (
-          <span className="rounded-full bg-amber-500/15 px-2.5 py-1 text-[11px] font-medium text-amber-300">
-            Leaving ends call for all
-          </span>
+          <button
+            type="button"
+            disabled={isEnding || isJoining}
+            onClick={async () => {
+              if (isEnding) return;
+              setIsEnding(true);
+              await onEndForEveryone();
+              setIsEnding(false);
+            }}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-red-400/30 bg-red-950/40 px-3 py-2 text-xs font-semibold text-red-200 transition hover:bg-red-900/50 disabled:opacity-50"
+          >
+            <PhoneOff size={13} />
+            {isEnding ? "Ending..." : "End Meeting for Everyone"}
+          </button>
         )}
       </div>
 
@@ -197,11 +240,22 @@ const MeetingSetup = ({
       <div className="flex w-full max-w-[520px] flex-col items-center justify-center overflow-hidden rounded-xl bg-dark-1 p-3">
         <VideoPreview />
       </div>
+
       {deviceWarning && (
-        <p className="max-w-md rounded-lg border border-amber-400/30 bg-amber-950/40 px-4 py-2 text-center text-xs text-amber-200">
-          {deviceWarning}
-        </p>
+        <div className="flex max-w-[520px] flex-col items-center gap-2 rounded-xl border border-amber-400/30 bg-amber-950/40 px-4 py-3 text-center text-xs text-amber-200">
+          <p>{deviceWarning}</p>
+          <button
+            type="button"
+            disabled={isRetryingDevices}
+            onClick={handleRetryDevices}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-amber-400/20 px-3 py-1.5 font-semibold text-amber-100 transition hover:bg-amber-400/30 disabled:opacity-50"
+          >
+            <RefreshCw size={12} className={isRetryingDevices ? "animate-spin" : ""} />
+            {isRetryingDevices ? "Retrying devices..." : "Retry Devices"}
+          </button>
+        </div>
       )}
+
       <div className="flex flex-wrap items-center justify-center gap-4">
         <label className="flex cursor-pointer items-center justify-center gap-2 text-sm font-medium">
           <input
@@ -213,19 +267,32 @@ const MeetingSetup = ({
         </label>
         <DeviceSettings />
       </div>
+
       <Button
         className="rounded-md bg-emerald-500 px-6 py-5 font-semibold text-slate-950 hover:bg-emerald-400"
-        disabled={isJoining || isLeaving}
+        disabled={isJoining || isEnding}
         onClick={async () => {
           setIsJoining(true);
           try {
+            // Re-validate room membership and ended status on the server before joining (#9, #25)
+            const check = await onVerifyBeforeJoin();
+            if (!check.allowed) {
+              toast({
+                title: "Cannot join meeting",
+                description: check.reason || "This meeting is no longer available.",
+              });
+              return;
+            }
             await call.join();
-            setIsSetupComplete(true);
-          } catch (error) {
-            console.error("Could not join meeting:", error);
+            onJoinedCall();
+          } catch (error: any) {
+            const msg = String(error?.message ?? "").toLowerCase();
+            const isBlocked = msg.includes("blocked") || msg.includes("forbidden");
             toast({
-              title: "Could not join meeting",
-              description: "Please verify your connection or permissions and try again.",
+              title: isBlocked ? "Access to this call was revoked" : "Could not join meeting",
+              description: isBlocked
+                ? "You no longer have permission to join this call."
+                : "Please verify your internet connection or device permissions and try again.",
             });
           } finally {
             setIsJoining(false);

@@ -1,6 +1,9 @@
 import { currentProfile } from "@/lib/current-profile";
 import { db } from "@/lib/db";
 import { getApprovedInviteUserIds } from "@/lib/invite-access";
+import { getRequestId, logger } from "@/lib/logger";
+import { checkRateLimit } from "@/lib/rate-limit";
+import { withRetry } from "@/lib/retry";
 import { getStreamServerClient } from "@/lib/stream-server";
 import { NextRequest, NextResponse } from "next/server";
 
@@ -11,7 +14,10 @@ const NO_STORE_HEADERS = {
 };
 
 const unauthorized = () =>
-  NextResponse.json({ message: "Please log in first." }, { status: 401, headers: NO_STORE_HEADERS });
+  NextResponse.json(
+    { message: "Please log in first." },
+    { status: 401, headers: NO_STORE_HEADERS }
+  );
 const forbidden = () =>
   NextResponse.json(
     { message: "Only this room's admin can manage members." },
@@ -35,6 +41,7 @@ async function getMemberRoom(roomId: string, userId: string) {
 }
 
 export async function GET(request: NextRequest) {
+  const requestId = getRequestId(request.headers);
   try {
     const profile = await currentProfile();
     if (!profile) return unauthorized();
@@ -77,7 +84,7 @@ export async function GET(request: NextRequest) {
       { headers: NO_STORE_HEADERS }
     );
   } catch (error) {
-    console.error("[MEMBER_GET]", error);
+    logger.error("member.get_failed", { requestId, operation: "MEMBER_GET" }, error);
     return NextResponse.json(
       { message: "Could not load room members." },
       { status: 500, headers: NO_STORE_HEADERS }
@@ -86,9 +93,21 @@ export async function GET(request: NextRequest) {
 }
 
 export async function DELETE(request: NextRequest) {
+  const requestId = getRequestId(request.headers);
   try {
     const profile = await currentProfile();
     if (!profile) return unauthorized();
+
+    const rate = await checkRateLimit(`member-mutate:${profile.id}`, 30, 5 * 60 * 1000);
+    if (!rate.allowed) {
+      return NextResponse.json(
+        { message: "Too many member updates. Please wait a moment." },
+        {
+          status: 429,
+          headers: { ...NO_STORE_HEADERS, "Retry-After": String(rate.retryAfterSeconds) },
+        }
+      );
+    }
 
     let roomId = request.nextUrl.searchParams.get("id") || "";
     let userId = request.nextUrl.searchParams.get("userId") || "";
@@ -123,7 +142,10 @@ export async function DELETE(request: NextRequest) {
 
     if (room.admin === userId) {
       return NextResponse.json(
-        { message: "Room admins cannot leave the room. Delete the room instead if it is no longer needed." },
+        {
+          message:
+            "Transfer admin ownership to another member first, or delete the room if it is no longer needed.",
+        },
         { status: 400, headers: NO_STORE_HEADERS }
       );
     }
@@ -136,44 +158,79 @@ export async function DELETE(request: NextRequest) {
       );
     }
 
-    // Revoke any shared invite code approval for the departing/removed member
-    await db.roomInviteAccess.deleteMany({ where: { roomId, userId } }).catch(() => undefined);
-
-    // Disconnect member; if an admin kicked them, rotate inviteCode automatically so they cannot rejoin with an old link!
-    const updatedRoom = await db.room.update({
-      where: { id: roomId },
-      data: {
-        user: { disconnect: { id: userId } },
-        ...(!isSelfLeave ? { inviteCode: crypto.randomUUID() } : {}),
-      },
-      select: { inviteCode: true },
+    // Atomically revoke invite access, disconnect member, and rotate invite code when kicked (#14)
+    const updatedRoom = await db.$transaction(async (tx) => {
+      await tx.roomInviteAccess.deleteMany({ where: { roomId, userId } });
+      return tx.room.update({
+        where: { id: roomId },
+        data: {
+          user: { disconnect: { id: userId } },
+          ...(!isSelfLeave ? { inviteCode: crypto.randomUUID() } : {}),
+        },
+        select: { inviteCode: true },
+      });
     });
 
-    // Remove departed/kicked member from active Stream calls in this room
+    // Disconnect & revoke access on ONLY active/upcoming unended Stream calls with retries (#3, #25, #36)
+    let streamSyncWarning = false;
     const streamClient = getStreamServerClient();
     if (streamClient) {
-      const roomMeetings = await db.meeting.findMany({
-        where: { roomId },
+      const activeRoomMeetings = await db.meeting.findMany({
+        where: { roomId, endedAt: null },
         select: { streamCallId: true },
       });
-      await Promise.allSettled(
-        roomMeetings.map((m) =>
-          streamClient.video
-            .call("default", m.streamCallId)
-            .updateCallMembers({ remove_members: [userId] })
-        )
+
+      const results = await Promise.allSettled(
+        activeRoomMeetings.map(async (m) => {
+          const call = streamClient.video.call("default", m.streamCallId);
+          await withRetry(
+            () => call.updateCallMembers({ remove_members: [userId] }),
+            { maxAttempts: 2, baseDelayMs: 150 }
+          );
+          if (!isSelfLeave) {
+            // `blockUser` immediately kicks an active participant from the live WebRTC session
+            // and prevents rejoining that call with an already-minted Stream token (#3, #25).
+            await withRetry(
+              () => call.blockUser({ user_id: userId }),
+              { maxAttempts: 2, baseDelayMs: 150 }
+            );
+          }
+        })
       );
+
+      if (results.some((r) => r.status === "rejected")) {
+        streamSyncWarning = true;
+        logger.warn("member.stream_revocation_partial_failure", {
+          requestId,
+          roomId,
+          removedUserId: userId,
+        });
+      }
     }
+
+    logger.info("member.removed", {
+      requestId,
+      userId: profile.id,
+      roomId,
+      removedUserId: userId,
+      isSelfLeave,
+      streamSyncWarning,
+    });
 
     return NextResponse.json(
       {
-        message: isSelfLeave ? "You left the room." : "Member removed and invite code rotated.",
+        message: isSelfLeave
+          ? "You left the room."
+          : streamSyncWarning
+          ? "Member removed and invite code rotated (active call disconnect is still syncing)."
+          : "Member removed and invite code rotated.",
         inviteCode: isAdmin ? updatedRoom.inviteCode : null,
+        streamSyncWarning,
       },
       { headers: NO_STORE_HEADERS }
     );
   } catch (error) {
-    console.error("[MEMBER_DELETE]", error);
+    logger.error("member.delete_failed", { requestId, operation: "MEMBER_DELETE" }, error);
     return NextResponse.json(
       { message: "Could not remove this member." },
       { status: 500, headers: NO_STORE_HEADERS }
@@ -182,10 +239,12 @@ export async function DELETE(request: NextRequest) {
 }
 
 /**
- * Admin-only endpoint to approve or revoke a room member's permission
- * to view and copy (never rotate/change) the room's invite code.
+ * Admin-only endpoint supporting:
+ * 1. `action === "transfer-admin"`: Atomically transfers room admin ownership to another member (#11, #16).
+ * 2. Default: Approves or revokes a room member's permission to view & copy the room's invite code.
  */
 export async function PATCH(request: NextRequest) {
+  const requestId = getRequestId(request.headers);
   try {
     const profile = await currentProfile();
     if (!profile) return unauthorized();
@@ -200,7 +259,7 @@ export async function PATCH(request: NextRequest) {
 
     const roomId = typeof body.id === "string" ? body.id.trim() : "";
     const userId = typeof body.userId === "string" ? body.userId.trim() : "";
-    const approved = Boolean(body.approved);
+    const action = typeof body.action === "string" ? body.action.trim() : "invite-access";
 
     if (!roomId || !userId) {
       return NextResponse.json(
@@ -218,20 +277,82 @@ export async function PATCH(request: NextRequest) {
     }
     if (room.admin !== profile.id) {
       return NextResponse.json(
-        { message: "Only the room admin can approve or revoke invite code access." },
+        { message: "Only the room admin can perform this action." },
         { status: 403, headers: NO_STORE_HEADERS }
       );
     }
-    if (userId === room.admin) {
-      return NextResponse.json(
-        { message: "The room admin already has full invite code access." },
-        { status: 400, headers: NO_STORE_HEADERS }
-      );
-    }
+
     if (!(await getMemberRoom(roomId, userId))) {
       return NextResponse.json(
         { message: "That user is not a member of this room." },
         { status: 404, headers: NO_STORE_HEADERS }
+      );
+    }
+
+    if (action === "transfer-admin") {
+      if (userId === profile.id) {
+        return NextResponse.json(
+          { message: "You are already the admin of this room." },
+          { status: 400, headers: NO_STORE_HEADERS }
+        );
+      }
+
+      const transferred = await db.$transaction(async (tx) => {
+        const res = await tx.room.updateMany({
+          where: { id: roomId, admin: profile.id },
+          data: { admin: userId },
+        });
+        if (res.count === 0) return false;
+        await tx.roomInviteAccess.deleteMany({ where: { roomId, userId } });
+        return true;
+      });
+
+      if (!transferred) {
+        return NextResponse.json(
+          { message: "Admin ownership changed concurrently. Please refresh." },
+          { status: 409, headers: NO_STORE_HEADERS }
+        );
+      }
+
+      // Grant Stream call admin role on active calls to the new room admin
+      const streamClient = getStreamServerClient();
+      if (streamClient) {
+        const activeCalls = await db.meeting.findMany({
+          where: { roomId, endedAt: null },
+          select: { streamCallId: true },
+        });
+        await Promise.allSettled(
+          activeCalls.map((m) =>
+            streamClient.video
+              .call("default", m.streamCallId)
+              .updateCallMembers({
+                update_members: [{ user_id: userId, role: "admin" }],
+              })
+          )
+        );
+      }
+
+      logger.info("member.admin_transferred", {
+        requestId,
+        roomId,
+        previousAdminId: profile.id,
+        newAdminId: userId,
+      });
+
+      return NextResponse.json(
+        {
+          message: "Room admin ownership transferred.",
+          adminId: userId,
+        },
+        { headers: NO_STORE_HEADERS }
+      );
+    }
+
+    const approved = Boolean(body.approved);
+    if (userId === room.admin) {
+      return NextResponse.json(
+        { message: "The room admin already has full invite code access." },
+        { status: 400, headers: NO_STORE_HEADERS }
       );
     }
 
@@ -258,9 +379,9 @@ export async function PATCH(request: NextRequest) {
       { headers: NO_STORE_HEADERS }
     );
   } catch (error) {
-    console.error("[MEMBER_PATCH_INVITE_ACCESS]", error);
+    logger.error("member.patch_failed", { requestId, operation: "MEMBER_PATCH" }, error);
     return NextResponse.json(
-      { message: "Could not update invite code sharing permission." },
+      { message: "Could not update member permissions." },
       { status: 500, headers: NO_STORE_HEADERS }
     );
   }

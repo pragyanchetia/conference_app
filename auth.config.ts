@@ -22,6 +22,10 @@ export const authConfig = {
         pathname.startsWith("/room");
 
       if (isAuthPage) {
+        // Allow rendering /login when explicitly clearing an expired or revoked DB session
+        if (nextUrl.searchParams.get("sessionExpired") === "1") {
+          return true;
+        }
         if (isLoggedIn) {
           const targetId = (auth?.user as { id?: string } | undefined)?.id;
           return Response.redirect(new URL(targetId ? `/user/${targetId}` : "/", nextUrl));
