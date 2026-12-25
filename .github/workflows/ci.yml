@@ -1,0 +1,47 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+    branches: [main, master]
+
+jobs:
+  quality-and-build:
+    name: Typecheck, Lint, Test & Build
+    runs-on: ubuntu-latest
+
+    env:
+      DATABASE_URL: "mysql://ci_user:ci_pass@127.0.0.1:3306/confo_ci"
+      AUTH_SECRET: "ci-placeholder-secret-at-least-32-bytes-long"
+      AUTH_TRUST_HOST: "true"
+      NEXT_PUBLIC_STREAM_API_KEY: "ci_stream_public_key"
+      STREAM_SECRET_KEY: "ci_stream_secret_key"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Validate Prisma schema
+        run: npx prisma validate
+
+      - name: Run TypeScript typecheck
+        run: npm run typecheck
+
+      - name: Run ESLint
+        run: npm run lint
+
+      - name: Run Vitest unit & API integration tests
+        run: npm test
+
+      - name: Build production Next.js bundle
+        run: npm run build
