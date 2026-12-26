@@ -23,6 +23,7 @@ const VALID_EVENT_TYPES = new Set<BoardTimelineEventType>([
   "BOARD_CLEAR",
   "POINTER_PASS",
   "SCREEN_FREEZE",
+  "SLIDE_CHANGE",
 ]);
 
 const MAX_ELEMENTS_COUNT = 600;

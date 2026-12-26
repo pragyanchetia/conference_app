@@ -10,13 +10,14 @@ export type SmartBoardTool =
   | "eraser";
 
 export interface BoardPoint {
-  x: number; // Normalized virtual canvas coordinate (0..1600)
-  y: number; // Normalized virtual canvas coordinate (0..1000)
+  x: number; // Normalized virtual slide coordinate (0..1600)
+  y: number; // Normalized virtual slide coordinate (0..1000)
 }
 
 export interface BoardStrokeElement {
   id: string;
   kind: "stroke";
+  slideIndex?: number;
   strokeStyle: "pen" | "highlighter";
   color: string;
   width: number;
@@ -29,6 +30,7 @@ export interface BoardStrokeElement {
 export interface BoardNoteElement {
   id: string;
   kind: "text" | "sticky";
+  slideIndex?: number;
   x: number;
   y: number;
   width: number;
@@ -43,6 +45,7 @@ export interface BoardNoteElement {
 export interface BoardImageElement {
   id: string;
   kind: "image" | "frozen-screen";
+  slideIndex?: number;
   x: number;
   y: number;
   width: number;
@@ -68,9 +71,11 @@ export interface LiveScreenCardPlacement {
 
 export interface LaserTrailPayload {
   strokeId: string;
+  slideIndex?: number;
   authorId: string;
   authorName: string;
   color: string;
+  cursor: BoardPoint;
   points: BoardPoint[];
   timestamp: number;
 }
@@ -88,6 +93,8 @@ export interface PointerFloorState {
   openFloor: boolean;
   handRaiseQueue: HandRaiseEntry[];
   liveScreenPlacement?: LiveScreenCardPlacement;
+  activeSlideIndex?: number;
+  totalSlides?: number;
   updatedAt: number;
 }
 
@@ -97,7 +104,8 @@ export type BoardTimelineEventType =
   | "ELEMENT_DELETE"
   | "BOARD_CLEAR"
   | "POINTER_PASS"
-  | "SCREEN_FREEZE";
+  | "SCREEN_FREEZE"
+  | "SLIDE_CHANGE";
 
 export interface BoardTimelineEventInput {
   offsetMs: number;
@@ -135,8 +143,8 @@ export const BOARD_VIRTUAL_WIDTH = 1600;
 export const BOARD_VIRTUAL_HEIGHT = 1000;
 
 export const DEFAULT_LIVE_SCREEN_PLACEMENT: LiveScreenCardPlacement = {
-  x: 110,
-  y: 90,
-  width: 780,
-  height: 460,
+  x: 64,
+  y: 44,
+  width: 760,
+  height: 480,
 };

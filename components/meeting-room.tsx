@@ -5,7 +5,6 @@ import { useRouter } from "next/navigation";
 import {
   CallParticipantsList,
   CallingState,
-  DeviceSettings,
   ParticipantsAudio,
   useCall,
   useCallStateHooks,
@@ -34,6 +33,7 @@ import SmartBoard from "./studio/smart-board";
 import ParticipantRail from "./studio/participant-rail";
 import CinemaGrid from "./studio/cinema-grid";
 import StudioControlDock from "./studio/studio-control-dock";
+import DeviceSettingsModal from "./studio/device-settings-modal";
 import type { StudioStageLayout } from "@/types/smart-board";
 
 export interface MeetingProps {
@@ -158,6 +158,8 @@ const MeetingRoom = ({
 
   const {
     elements,
+    currentSlideIndex,
+    totalSlides,
     remoteLasers,
     isSaving,
     addElement,
@@ -165,6 +167,8 @@ const MeetingRoom = ({
     deleteElement,
     undoLastElement,
     clearBoard,
+    goToSlide,
+    addNewSlide,
     recordPointerPassEvent,
     broadcastLaserPoints,
     flushToServer,
@@ -489,6 +493,8 @@ const MeetingRoom = ({
         onReclaimPointer={() => void reclaimPointer()}
         onPassPointer={(uid, uname) => void passPointer(uid, uname)}
         onAllowGuestMic={(uid, uname) => void toggleGuestMic(uid, uname)}
+        onToggleOpenFloor={() => void toggleOpenFloor()}
+        onToggleHandRaise={() => void toggleHandRaise()}
         copied={copied}
         onCopyLink={() => void handleCopyLink()}
         onShareLink={() => void handleShareLink()}
@@ -524,6 +530,8 @@ const MeetingRoom = ({
             >
               <SmartBoard
                 elements={elements}
+                currentSlideIndex={currentSlideIndex}
+                totalSlides={totalSlides}
                 remoteLasers={remoteLasers}
                 canEditBoard={isLocalPointerHolder}
                 pointerHolderName={pointerHolderName}
@@ -532,6 +540,8 @@ const MeetingRoom = ({
                 isSaving={isSaving}
                 liveScreenPlacement={floorState.liveScreenPlacement}
                 onUpdateLiveScreenPlacement={(p) => void updateLiveScreenPlacement(p)}
+                onGoToSlide={goToSlide}
+                onAddNewSlide={addNewSlide}
                 onAddElement={addElement}
                 onUpdateElement={updateElement}
                 onDeleteElement={deleteElement}
@@ -630,20 +640,11 @@ const MeetingRoom = ({
         </div>
       )}
 
-      {/* Audio & Video Device Switcher Modal (#28) */}
-      <Dialog open={showDeviceModal} onOpenChange={setShowDeviceModal}>
-        <DialogContent className="border-white/10 bg-dark-1 text-white">
-          <DialogHeader>
-            <DialogTitle>Switch Audio &amp; Video Devices</DialogTitle>
-            <DialogDescription className="text-slate-400">
-              Change your active camera, microphone, or speaker output without leaving the studio.
-            </DialogDescription>
-          </DialogHeader>
-          <div className="flex justify-center py-4">
-            <DeviceSettings />
-          </div>
-        </DialogContent>
-      </Dialog>
+      {/* Responsive Audio & Video Device Switcher Modal */}
+      <DeviceSettingsModal
+        open={showDeviceModal}
+        onOpenChange={setShowDeviceModal}
+      />
 
       {/* Host Departure Choice Modal when other participants remain (#10) */}
       <Dialog open={showHostLeaveDialog} onOpenChange={setShowHostLeaveDialog}>

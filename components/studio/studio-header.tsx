@@ -1,18 +1,22 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { useCallStateHooks } from "@stream-io/video-react-sdk";
 import {
   Check,
+  ChevronDown,
   Columns,
   Copy,
   Hand,
   LayoutGrid,
+  Lock,
   Mic,
   PanelRightClose,
   PanelRightOpen,
   Presentation,
   Share2,
   Target,
+  Unlock,
   Users,
   Zap,
 } from "lucide-react";
@@ -46,6 +50,8 @@ interface StudioHeaderProps {
   onReclaimPointer: () => void;
   onPassPointer: (userId: string, userName: string) => void;
   onAllowGuestMic: (userId: string, userName: string) => void;
+  onToggleOpenFloor: () => void;
+  onToggleHandRaise: () => void;
   copied: boolean;
   onCopyLink: () => void;
   onShareLink: () => void;
@@ -80,11 +86,19 @@ export default function StudioHeader({
   onReclaimPointer,
   onPassPointer,
   onAllowGuestMic,
+  onToggleOpenFloor,
+  onToggleHandRaise,
   copied,
   onCopyLink,
   onShareLink,
 }: StudioHeaderProps) {
   const [elapsedLabel, setElapsedLabel] = useState("00:00");
+  const { useParticipants, useLocalParticipant } = useCallStateHooks();
+  const participants = useParticipants();
+  const localParticipant = useLocalParticipant();
+  const otherParticipants = participants.filter(
+    (p) => p.userId && p.userId !== localParticipant?.userId
+  );
 
   useEffect(() => {
     const origin = meetingStartsAt ? new Date(meetingStartsAt).getTime() : Date.now();
@@ -118,38 +132,127 @@ export default function StudioHeader({
         </span>
       </div>
 
-      {/* Center: Active Pointer Authority Pill + Hand-Raise Queue + Host Reclaim */}
+      {/* Center: Interactive Active Pointer Authority Pill + Hand-Raise Queue + Host Reclaim */}
       <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
-        <div
-          className={cn(
-            "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs transition sm:px-3",
-            isLocalPointerHolder
-              ? "border-sky-400/50 bg-sky-400/15 text-sky-200"
-              : "border-white/15 bg-[#151b26] text-slate-200"
-          )}
-        >
-          <Target size={13} className="shrink-0 text-sky-400" />
-          <span className="text-[11px] text-slate-400 hidden sm:inline">Pointer:</span>
-          <span className="max-w-[110px] truncate font-bold text-white sm:max-w-[150px]">
-            {isLocalPointerHolder ? `${pointerHolderName} (You)` : pointerHolderName}
-          </span>
-          <span
-            className={cn(
-              "hidden rounded-full px-2 py-0.5 text-[10px] font-semibold md:inline",
-              openFloor
-                ? "bg-emerald-500/20 text-emerald-300"
-                : guestMicCount > 0
-                ? "bg-amber-500/20 text-amber-200"
-                : "bg-white/10 text-slate-300"
-            )}
+        {canManageFloor ? (
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <button
+                type="button"
+                className={cn(
+                  "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs transition hover:brightness-110 sm:px-3",
+                  isLocalPointerHolder
+                    ? "border-sky-400/50 bg-sky-400/15 text-sky-200"
+                    : "border-white/15 bg-[#151b26] text-slate-200"
+                )}
+              >
+                <Target size={13} className="shrink-0 text-sky-400" />
+                <span className="hidden text-[11px] text-slate-400 sm:inline">
+                  Pointer:
+                </span>
+                <span className="max-w-[110px] truncate font-bold text-white sm:max-w-[150px]">
+                  {isLocalPointerHolder
+                    ? `${pointerHolderName} (You)`
+                    : pointerHolderName}
+                </span>
+                <span
+                  className={cn(
+                    "hidden rounded-full px-2 py-0.5 text-[10px] font-semibold md:inline",
+                    openFloor
+                      ? "bg-emerald-500/20 text-emerald-300"
+                      : guestMicCount > 0
+                      ? "bg-amber-500/20 text-amber-200"
+                      : "bg-white/10 text-slate-300"
+                  )}
+                >
+                  {openFloor
+                    ? "Open Floor"
+                    : guestMicCount > 0
+                    ? `+${guestMicCount} Guest Mic`
+                    : "Strict Mic"}
+                </span>
+                <ChevronDown size={12} className="text-slate-400" />
+              </button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent
+              align="center"
+              className="w-64 border-white/10 bg-[#141923] text-white"
+            >
+              <DropdownMenuLabel className="text-xs text-slate-400">
+                Pointer &amp; Floor Authority
+              </DropdownMenuLabel>
+              <DropdownMenuItem
+                onClick={onToggleOpenFloor}
+                className="cursor-pointer gap-2 text-xs focus:bg-white/10 focus:text-white"
+              >
+                {openFloor ? <Lock size={14} /> : <Unlock size={14} />}
+                <span>
+                  {openFloor
+                    ? "Lock to Strict Pointer Mic"
+                    : "Release All Mics (Open Floor)"}
+                </span>
+              </DropdownMenuItem>
+              <DropdownMenuSeparator className="bg-white/10" />
+              {otherParticipants.length > 0 ? (
+                <>
+                  <DropdownMenuLabel className="text-xs text-slate-400">
+                    Pass Pointer or Allow Guest Mic
+                  </DropdownMenuLabel>
+                  {otherParticipants.map((p) => {
+                    const pName = p.name || p.userId || "Participant";
+                    return (
+                      <div
+                        key={p.sessionId}
+                        className="flex items-center justify-between gap-2 px-2 py-1.5 text-xs"
+                      >
+                        <span className="truncate font-medium">{pName}</span>
+                        <div className="flex shrink-0 items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() => onPassPointer(p.userId, pName)}
+                            className="rounded-md bg-sky-400 px-2 py-0.5 text-[11px] font-bold text-slate-950 hover:bg-sky-300"
+                          >
+                            Pass
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => onAllowGuestMic(p.userId, pName)}
+                            title="Toggle guest mic"
+                            className="rounded-md border border-white/15 bg-white/5 p-1 text-emerald-300 hover:bg-white/10"
+                          >
+                            <Mic size={12} />
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </>
+              ) : (
+                <div className="px-2 py-1.5 text-[11px] text-slate-400">
+                  You hold the Pointer. When other members join, select them here to pass floor &amp; board control.
+                </div>
+              )}
+            </DropdownMenuContent>
+          </DropdownMenu>
+        ) : (
+          <button
+            type="button"
+            onClick={onToggleHandRaise}
+            title="Click to request the Pointer / microphone"
+            className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-[#151b26] px-2.5 py-1 text-xs text-slate-200 transition hover:border-amber-400/50 sm:px-3"
           >
-            {openFloor
-              ? "Open Floor"
-              : guestMicCount > 0
-              ? `+${guestMicCount} Guest Mic`
-              : "Strict Mic"}
-          </span>
-        </div>
+            <Target size={13} className="shrink-0 text-sky-400" />
+            <span className="hidden text-[11px] text-slate-400 sm:inline">
+              Pointer:
+            </span>
+            <span className="max-w-[110px] truncate font-bold text-white sm:max-w-[150px]">
+              {pointerHolderName}
+            </span>
+            <span className="rounded-full bg-amber-500/20 px-2 py-0.5 text-[10px] font-semibold text-amber-200">
+              Ask
+            </span>
+          </button>
+        )}
 
         {/* Pending Hand-Raise Queue Popover */}
         {handRaiseQueue.length > 0 && (

@@ -153,12 +153,13 @@ input:-webkit-autofill:focus {
   background-color: #07090d;
 }
 
-/* Hide Stream's default participant details/menu overlays since Confo Studio renders custom role & Pointer controls */
+/* Hide Stream's default participant details/menu/screen-share overlays since Confo Studio renders custom role & Pointer controls */
 .confo-studio-tile .str-video__participant-details,
 .confo-studio-tile .str-video__menu-container,
 .confo-studio-tile .str-video__speech-indicator,
 .confo-board-screenshare .str-video__participant-details,
-.confo-board-screenshare .str-video__menu-container {
+.confo-board-screenshare .str-video__menu-container,
+.confo-board-screenshare .str-video__screen-share-overlay {
   display: none !important;
 }
 

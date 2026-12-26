@@ -238,7 +238,7 @@ export default function StudioControlDock({
             {isLocalScreenSharing ? (
               <>
                 <MonitorStop size={16} />
-                <span className="hidden lg:inline">Freeze &amp; Stop</span>
+                <span className="hidden lg:inline">Stop Screen</span>
               </>
             ) : (
               <>
@@ -287,7 +287,7 @@ export default function StudioControlDock({
                 <span>Mute All Listeners</span>
               </DropdownMenuItem>
 
-              {otherParticipants.length > 0 && (
+              {otherParticipants.length > 0 ? (
                 <>
                   <DropdownMenuSeparator className="bg-white/10" />
                   <DropdownMenuLabel className="text-xs text-slate-400">
@@ -306,6 +306,13 @@ export default function StudioControlDock({
                       </DropdownMenuItem>
                     );
                   })}
+                </>
+              ) : (
+                <>
+                  <DropdownMenuSeparator className="bg-white/10" />
+                  <div className="px-2 py-1.5 text-[11px] text-slate-400">
+                    You currently hold the Pointer. Invite another member to pass floor &amp; board control.
+                  </div>
                 </>
               )}
             </DropdownMenuContent>
