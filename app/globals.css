@@ -128,6 +128,51 @@ input:-webkit-autofill:focus {
   background: radial-gradient(circle at 50% 35%, #232a34 0%, #14171c 100%);
 }
 
+/* ======== Confo Studio Custom Participant Tiles & Embedded Screen-in-Board ======== */
+.confo-studio-tile .str-video__participant-view,
+.confo-board-screenshare .str-video__participant-view {
+  aspect-ratio: auto !important;
+  width: 100% !important;
+  height: 100% !important;
+  max-width: none !important;
+  max-height: none !important;
+  border-radius: 0 !important;
+  background-color: #131822;
+}
+
+.confo-studio-tile .str-video__participant-view .str-video__video {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.confo-board-screenshare .str-video__participant-view .str-video__video {
+  width: 100%;
+  height: 100%;
+  object-fit: contain !important;
+  background-color: #07090d;
+}
+
+/* Hide Stream's default participant details/menu overlays since Confo Studio renders custom role & Pointer controls */
+.confo-studio-tile .str-video__participant-details,
+.confo-studio-tile .str-video__menu-container,
+.confo-studio-tile .str-video__speech-indicator,
+.confo-board-screenshare .str-video__participant-details,
+.confo-board-screenshare .str-video__menu-container {
+  display: none !important;
+}
+
+.confo-studio-tile .str-video__participant-view--speaking {
+  outline: none !important;
+  box-shadow: none !important;
+}
+
+.confo-studio-tile .str-video__video-placeholder {
+  width: 100%;
+  height: 100%;
+  background: radial-gradient(circle at 50% 38%, #202938 0%, #111620 100%);
+}
+
 /* Compact mobile control dock styling */
 .confo-mobile-dock .str-video__composite-button__button-group {
   background-color: #1e2228;

@@ -99,8 +99,9 @@ model Meeting {
   startsAt       DateTime
   endedAt        DateTime?
 
-  room      Room  @relation(fields: [roomId], references: [id], onDelete: Cascade)
-  createdBy User? @relation("MeetingCreator", fields: [createdById], references: [id], onDelete: SetNull)
+  room      Room          @relation(fields: [roomId], references: [id], onDelete: Cascade)
+  createdBy User?         @relation("MeetingCreator", fields: [createdById], references: [id], onDelete: SetNull)
+  board     MeetingBoard?
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -109,4 +110,34 @@ model Meeting {
   @@index([roomId, endedAt])
   @@index([roomId, status, startsAt])
   @@index([createdById])
+}
+
+model MeetingBoard {
+  id               String   @id @default(cuid())
+  meetingId        String   @unique
+  elementsJson     String   @db.LongText
+  thumbnailDataUrl String?  @db.LongText
+  durationMs       Int      @default(0)
+  eventCount       Int      @default(0)
+
+  meeting Meeting             @relation(fields: [meetingId], references: [id], onDelete: Cascade)
+  events  MeetingBoardEvent[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model MeetingBoardEvent {
+  id          String   @id @default(cuid())
+  boardId     String
+  offsetMs    Int
+  actorId     String?
+  actorName   String?
+  eventType   String
+  payloadJson String   @db.LongText
+
+  board     MeetingBoard @relation(fields: [boardId], references: [id], onDelete: Cascade)
+  createdAt DateTime     @default(now())
+
+  @@index([boardId, offsetMs])
 }

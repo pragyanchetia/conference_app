@@ -34,6 +34,15 @@ const { mockCurrentProfile, mockGetStreamServerClient, mockDb } = vi.hoisted(() 
       deleteMany: vi.fn(),
       upsert: vi.fn(),
     },
+    meetingBoard: {
+      findUnique: vi.fn(),
+      findMany: vi.fn(),
+      create: vi.fn(),
+      update: vi.fn(),
+    },
+    meetingBoardEvent: {
+      createMany: vi.fn(),
+    },
   },
 }));
 
@@ -50,6 +59,7 @@ vi.mock("@/lib/stream-server", () => ({
 }));
 
 import { GET as getMeetings, PATCH as patchMeeting, POST as postMeeting } from "@/app/api/meeting/route";
+import { GET as getMeetingBoard, POST as postMeetingBoard } from "@/app/api/meeting/board/route";
 import { DELETE as deleteMember, PATCH as patchMember } from "@/app/api/member/route";
 import { PUT as putRoom } from "@/app/api/room/route";
 import { POST as postStreamWebhook } from "@/app/api/webhooks/stream/route";
@@ -362,5 +372,107 @@ describe("API Security, Consistency & Failure Recovery (#1-#5, #18-#25, #38-#41,
     expect(failRes.status).toBe(503);
     const failBody = await failRes.json();
     expect(failBody.status).toBe("unhealthy");
+  });
+
+  it("persists and lists separate Smart Board recordings per meeting for authorized room members", async () => {
+    // 1. Rejects non-member access to Smart Board data
+    mockCurrentProfile.mockResolvedValueOnce({ id: "outsider-1", email: "out@test.com" });
+    mockDb.room.findFirst.mockResolvedValueOnce(null);
+    const denied = await getMeetingBoard(
+      new NextRequest("http://localhost:3000/api/meeting/board?roomId=room-1&callId=call-1")
+    );
+    expect(denied.status).toBe(403);
+
+    // 2. Creates Smart Board & timeline events (including SCREEN_FREEZE and POINTER_PASS)
+    mockCurrentProfile.mockResolvedValueOnce({
+      id: "host-1",
+      name: "Pragya",
+      email: "host@test.com",
+    });
+    mockDb.room.findFirst.mockResolvedValueOnce({ id: "room-1" });
+    mockDb.meeting.findFirst.mockResolvedValueOnce({
+      id: "meet-1",
+      startsAt: new Date(Date.now() - 12_000),
+    });
+    mockDb.meetingBoard.findUnique.mockResolvedValueOnce(null);
+    mockDb.meetingBoard.create.mockResolvedValueOnce({
+      id: "board-1",
+      meetingId: "meet-1",
+      durationMs: 9500,
+      eventCount: 2,
+    });
+
+    const saveRes = await postMeetingBoard(
+      jsonRequest("http://localhost:3000/api/meeting/board", "POST", {
+        roomId: "room-1",
+        streamCallId: "call-1",
+        elements: [
+          {
+            id: "el-freeze-1",
+            kind: "frozen-screen",
+            x: 100,
+            y: 90,
+            width: 720,
+            height: 420,
+            dataUrl: "data:image/webp;base64,UklGR",
+            caption: "Shared Screen · Pragya",
+            authorId: "host-1",
+            authorName: "Pragya",
+            createdAt: Date.now(),
+          },
+        ],
+        events: [
+          {
+            offsetMs: 4200,
+            actorId: "host-1",
+            actorName: "Pragya",
+            eventType: "SCREEN_FREEZE",
+            payload: { element: { id: "el-freeze-1", kind: "frozen-screen" } },
+          },
+          {
+            offsetMs: 9500,
+            actorId: "host-1",
+            actorName: "Pragya",
+            eventType: "POINTER_PASS",
+            payload: { pointerHolderId: "member-2", pointerHolderName: "Alex" },
+          },
+        ],
+      })
+    );
+    const saveBody = await saveRes.json();
+    expect(saveRes.status).toBe(200);
+    expect(saveBody.ok).toBe(true);
+    expect(saveBody.eventCount).toBe(2);
+
+    // 3. Lists Smart Board recordings separately via scope=recordings
+    mockCurrentProfile.mockResolvedValueOnce({ id: "host-1", email: "host@test.com" });
+    mockDb.room.findFirst.mockResolvedValueOnce({ id: "room-1" });
+    mockDb.meetingBoard.findMany.mockResolvedValueOnce([
+      {
+        id: "board-1",
+        meetingId: "meet-1",
+        elementsJson: JSON.stringify([{ id: "el-freeze-1", kind: "frozen-screen" }]),
+        thumbnailDataUrl: null,
+        durationMs: 9500,
+        eventCount: 2,
+        updatedAt: new Date(),
+        meeting: {
+          id: "meet-1",
+          streamCallId: "call-1",
+          title: "Architecture Sync",
+          startsAt: new Date(),
+          endedAt: new Date(),
+        },
+      },
+    ]);
+
+    const listRes = await getMeetingBoard(
+      new NextRequest("http://localhost:3000/api/meeting/board?roomId=room-1&scope=recordings")
+    );
+    const listBody = await listRes.json();
+    expect(listRes.status).toBe(200);
+    expect(listBody.boardRecordings).toHaveLength(1);
+    expect(listBody.boardRecordings[0].meetingTitle).toBe("Architecture Sync");
+    expect(listBody.boardRecordings[0].eventCount).toBe(2);
   });
 });

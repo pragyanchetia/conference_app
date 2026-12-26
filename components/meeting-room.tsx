@@ -5,37 +5,12 @@ import { useRouter } from "next/navigation";
 import {
   CallParticipantsList,
   CallingState,
-  CancelCallButton,
   DeviceSettings,
-  PaginatedGridLayout,
-  ReactionsButton,
-  RecordCallButton,
-  ScreenShareButton,
-  SpeakerLayout,
-  ToggleAudioPublishingButton,
-  ToggleVideoPublishingButton,
+  ParticipantsAudio,
   useCall,
   useCallStateHooks,
 } from "@stream-io/video-react-sdk";
-import {
-  Check,
-  Copy,
-  LayoutList,
-  PhoneOff,
-  RefreshCw,
-  Settings2,
-  Share2,
-  Users,
-  WifiOff,
-  X,
-} from "lucide-react";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from "./ui/dropdown-menu";
+import { RefreshCw, WifiOff, X } from "lucide-react";
 import {
   Dialog,
   DialogContent,
@@ -46,16 +21,20 @@ import {
 } from "./ui/dialog";
 import { Button } from "./ui/button";
 import Loader from "./Loader";
-import EndCallButton from "./end-call-button";
-import MobileCallGrid from "./mobile-call-grid";
 import { meetingRecordType } from "./data-for-lists/data-list";
 import useUser from "@/hooks/useUser";
+import { usePointerFloorControl } from "@/hooks/usePointerFloorControl";
+import { useSmartBoardSync } from "@/hooks/useSmartBoardSync";
 import { cn } from "@/lib/utils";
 import { toast } from "./ui/use-toast";
 import { useRoomMeetings } from "@/providers/room-meetings-provider";
 import { copyTextToClipboard, shareOrCopyMeetingLink } from "@/lib/share-meeting";
-
-type CallLayoutType = "grid" | "speaker-left" | "speaker-right";
+import StudioHeader from "./studio/studio-header";
+import SmartBoard from "./studio/smart-board";
+import ParticipantRail from "./studio/participant-rail";
+import CinemaGrid from "./studio/cinema-grid";
+import StudioControlDock from "./studio/studio-control-dock";
+import type { StudioStageLayout } from "@/types/smart-board";
 
 export interface MeetingProps {
   roomId: string;
@@ -83,27 +62,32 @@ const MeetingRoom = ({
   const { user } = useUser();
   const { refreshMeetings, endingCallId, roomAdminId, endMeeting } = useRoomMeetings();
 
-  const [layout, setLayout] = useState<CallLayoutType>("grid");
-  const [showParticipants, setShowParticipants] = useState(false);
-  const [showMobileDeviceModal, setShowMobileDeviceModal] = useState(false);
+  const [stageLayout, setStageLayout] = useState<StudioStageLayout>("board");
+  const [showRightRail, setShowRightRail] = useState(true);
+  const [showParticipantsDrawer, setShowParticipantsDrawer] = useState(false);
+  const [showDeviceModal, setShowDeviceModal] = useState(false);
   const [showHostLeaveDialog, setShowHostLeaveDialog] = useState(false);
   const [isReconnectingManual, setIsReconnectingManual] = useState(false);
   const [copied, setCopied] = useState(false);
   const [isMobileViewport, setIsMobileViewport] = useState(false);
+  const [viewportEl, setViewportEl] = useState<HTMLElement | null>(null);
 
   const {
     useCallCallingState,
     useCallEndedAt,
     useCallBlockedUserIds,
     useParticipants,
+    useRemoteParticipants,
     useLocalParticipant,
     useMicrophoneState,
     useCameraState,
   } = useCallStateHooks();
+
   const callingState = useCallCallingState();
   const callEndedAt = useCallEndedAt();
   const blockedUserIds = useCallBlockedUserIds();
   const participants = useParticipants();
+  const remoteParticipants = useRemoteParticipants();
   const localParticipant = useLocalParticipant();
   const { mediaStream: micStream } = useMicrophoneState();
   const { mediaStream: camStream } = useCameraState();
@@ -112,6 +96,90 @@ const MeetingRoom = ({
   const hasExitedRef = useRef(false);
   const isEndingLocallyRef = useRef(false);
   const knownDeviceIdsRef = useRef<Set<string> | null>(null);
+
+  const localUserId = localParticipant?.userId || user?.id || "";
+  const localUserName =
+    localParticipant?.name || user?.name || user?.email || "Participant";
+
+  const isRoomAdmin = Boolean(
+    localUserId && roomAdminId && localUserId === roomAdminId
+  );
+  const isNonHostRoomAdmin = Boolean(!isMeetingHost && isRoomAdmin);
+  const canRecordCall = Boolean(isMeetingHost || isRoomAdmin);
+
+  const hostUserId =
+    meetingRecord?.createdById ?? call?.state?.createdBy?.id ?? null;
+  const hostUserName =
+    meetingRecord?.createdBy?.name ||
+    meetingRecord?.createdBy?.email ||
+    call?.state?.createdBy?.name ||
+    "Host";
+
+  // Register viewport element with Stream SDK for adaptive video track quality
+  useEffect(() => {
+    if (!viewportEl || !call) return;
+    const cleanup = call.setViewport(viewportEl);
+    return () => cleanup();
+  }, [call, viewportEl]);
+
+  const pointerChangeBridgeRef = useRef<
+    ((holderId: string, holderName: string) => void) | null
+  >(null);
+
+  const {
+    floorState,
+    pointerHolderId,
+    pointerHolderName,
+    isLocalPointerHolder,
+    canLocalSpeak,
+    canManageFloor,
+    canOverrideAuthority,
+    isHandRaised,
+    isMicMuted,
+    passPointer,
+    reclaimPointer,
+    toggleGuestMic,
+    toggleOpenFloor,
+    muteAllListeners,
+    toggleHandRaise,
+    toggleLocalMicrophone,
+    updateLiveScreenPlacement,
+  } = usePointerFloorControl({
+    localUserId,
+    localUserName,
+    hostUserId,
+    hostUserName,
+    isMeetingHost,
+    isRoomAdmin,
+    onPointerChanged: (holderId, holderName) => {
+      pointerChangeBridgeRef.current?.(holderId, holderName);
+    },
+  });
+
+  const {
+    elements,
+    remoteLasers,
+    isSaving,
+    addElement,
+    updateElement,
+    deleteElement,
+    undoLastElement,
+    clearBoard,
+    recordPointerPassEvent,
+    broadcastLaserPoints,
+    flushToServer,
+  } = useSmartBoardSync({
+    roomId,
+    streamCallId: call?.id || meetingRecord?.streamCallId || "",
+    meetingStartsAt: meetingRecord?.startsAt,
+    localUserId,
+    localUserName,
+    canEditBoard: isLocalPointerHolder,
+  });
+
+  useEffect(() => {
+    pointerChangeBridgeRef.current = recordPointerPassEvent;
+  }, [recordPointerPassEvent]);
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -136,10 +204,11 @@ const MeetingRoom = ({
       (callingState === CallingState.LEFT || callingState === CallingState.IDLE)
     ) {
       hasExitedRef.current = true;
+      void flushToServer();
       void refreshMeetings({ silent: true });
       setOnLeave(true);
     }
-  }, [callingState, refreshMeetings, setOnLeave]);
+  }, [callingState, flushToServer, refreshMeetings, setOnLeave]);
 
   // Immediately evict participant if removed/blocked by room admin during a live call (#3, #25)
   const evictRemovedMember = useCallback(() => {
@@ -156,17 +225,17 @@ const MeetingRoom = ({
   }, [call, router, user?.id]);
 
   useEffect(() => {
-    const localId = localParticipant?.userId || user?.id;
-    if (localId && Array.isArray(blockedUserIds) && blockedUserIds.includes(localId)) {
+    if (localUserId && Array.isArray(blockedUserIds) && blockedUserIds.includes(localUserId)) {
       evictRemovedMember();
     }
-  }, [blockedUserIds, evictRemovedMember, localParticipant?.userId, user?.id]);
+  }, [blockedUserIds, evictRemovedMember, localUserId]);
 
   useEffect(() => {
     if (!call) return;
     const unsubEnded = call.on("call.ended", () => {
       if (hasExitedRef.current) return;
       hasExitedRef.current = true;
+      void flushToServer();
       if (!isEndingLocallyRef.current) {
         toast({ title: "This meeting was ended by the host." });
       }
@@ -176,8 +245,7 @@ const MeetingRoom = ({
 
     const unsubBlocked = call.on("call.blocked_user", (event: any) => {
       const blockedId = event?.user?.id ?? event?.user_id;
-      const localId = localParticipant?.userId || user?.id;
-      if (blockedId && localId && blockedId === localId) {
+      if (blockedId && localUserId && blockedId === localUserId) {
         evictRemovedMember();
       }
     });
@@ -186,18 +254,19 @@ const MeetingRoom = ({
       unsubEnded();
       unsubBlocked();
     };
-  }, [call, evictRemovedMember, localParticipant?.userId, refreshMeetings, setOnLeave, user?.id]);
+  }, [call, evictRemovedMember, flushToServer, localUserId, refreshMeetings, setOnLeave]);
 
   useEffect(() => {
     if (callEndedAt && !hasExitedRef.current) {
       hasExitedRef.current = true;
+      void flushToServer();
       if (!isEndingLocallyRef.current) {
         toast({ title: "This meeting has ended." });
       }
       void refreshMeetings({ silent: true });
       setOnLeave(true);
     }
-  }, [callEndedAt, refreshMeetings, setOnLeave]);
+  }, [callEndedAt, flushToServer, refreshMeetings, setOnLeave]);
 
   // Detect USB headset / microphone / webcam disconnection mid-call (#28, #29)
   useEffect(() => {
@@ -302,20 +371,26 @@ const MeetingRoom = ({
     }
   }, [link, meetingTitle]);
 
-  // Leaves local WebRTC session while keeping the meeting running for others (#10)
   const performLeaveOnly = useCallback(async () => {
     if (hasExitedRef.current) return;
     hasExitedRef.current = true;
     setShowHostLeaveDialog(false);
+    await flushToServer();
     await call?.camera.disable().catch(() => undefined);
     await call?.microphone.disable().catch(() => undefined);
     await call?.leave().catch(() => undefined);
     void refreshMeetings({ silent: true });
     setOnLeave(true);
-  }, [call, refreshMeetings, setOnLeave]);
+  }, [call, flushToServer, refreshMeetings, setOnLeave]);
 
-  // Host departure policy (#10): if other participants are in the call, let the host choose
-  // between leaving temporarily/individually vs ending the meeting for everyone.
+  const handleHostEndWithBoardFlush = useCallback(
+    async (toastMsg?: string) => {
+      await flushToServer();
+      await onHostEndForEveryone(toastMsg);
+    },
+    [flushToServer, onHostEndForEveryone]
+  );
+
   const handleRequestLeave = useCallback(() => {
     if (isMeetingHost && participants.length > 1) {
       setShowHostLeaveDialog(true);
@@ -345,31 +420,20 @@ const MeetingRoom = ({
     return <Loader />;
   }
 
-  const isRoomAdmin = Boolean(
-    localParticipant?.userId && roomAdminId && localParticipant.userId === roomAdminId
-  );
-  const isNonHostRoomAdmin = Boolean(!isMeetingHost && isRoomAdmin);
-  const canRecordCall = Boolean(isMeetingHost || isRoomAdmin);
-
   const isReconnecting =
     callingState === CallingState.RECONNECTING || callingState === CallingState.MIGRATING;
   const isConnectionLost =
     callingState === CallingState.OFFLINE ||
     callingState === CallingState.RECONNECTING_FAILED;
 
-  const renderDesktopCallLayout = () => {
-    switch (layout) {
-      case "speaker-right":
-        return <SpeakerLayout participantsBarPosition="left" />;
-      case "speaker-left":
-        return <SpeakerLayout participantsBarPosition="right" />;
-      default:
-        return <PaginatedGridLayout />;
-    }
-  };
-
   return (
-    <section className="fixed inset-x-0 bottom-0 top-20 z-30 flex flex-col overflow-hidden bg-[#0c0e11] text-white">
+    <section
+      ref={setViewportEl}
+      className="fixed inset-0 z-[60] flex h-[100dvh] w-full flex-col overflow-hidden bg-[#070a0f] text-white"
+    >
+      {/* Keep remote audio mounted permanently across all layout switches */}
+      <ParticipantsAudio participants={remoteParticipants} />
+
       {/* Real-Time Connection Health Banner (#26) */}
       {(isReconnecting || isConnectionLost) && (
         <div
@@ -405,143 +469,174 @@ const MeetingRoom = ({
         </div>
       )}
 
-      {/* Compact Responsive Top Bar */}
-      <header className="flex shrink-0 items-center justify-between gap-2 px-3 pb-1.5 pt-2.5 sm:px-6 sm:pt-3">
-        <div className="flex min-w-0 items-center gap-2">
-          <span className="relative flex size-2 shrink-0">
-            <span className="absolute inline-flex size-full animate-ping rounded-full bg-emerald-400 opacity-75" />
-            <span className="relative inline-flex size-2 rounded-full bg-emerald-400" />
-          </span>
-          <h1 className="truncate text-sm font-bold text-white sm:text-base">
-            {meetingTitle || "Live Meeting"}
-          </h1>
-          <button
-            type="button"
-            onClick={() => setShowParticipants((prev) => !prev)}
-            aria-label="View participants"
-            className="inline-flex shrink-0 items-center gap-1 rounded-full bg-dark-1 px-2.5 py-1 text-xs font-semibold text-slate-300 hover:bg-dark-3 hover:text-white"
-          >
-            <Users size={12} className="text-sky-400" />
-            <span>{participants.length}</span>
-          </button>
-        </div>
+      {/* Full-Viewport Confo Studio Top Bar */}
+      <StudioHeader
+        meetingTitle={meetingTitle || "Live Meeting"}
+        meetingStartsAt={meetingRecord?.startsAt}
+        participantCount={participants.length}
+        pointerHolderName={pointerHolderName}
+        isLocalPointerHolder={isLocalPointerHolder}
+        openFloor={floorState.openFloor}
+        guestMicCount={floorState.allowedMicUserIds.length}
+        handRaiseQueue={floorState.handRaiseQueue}
+        canManageFloor={canManageFloor}
+        canOverrideAuthority={canOverrideAuthority}
+        stageLayout={stageLayout}
+        onChangeStageLayout={setStageLayout}
+        showRightRail={showRightRail}
+        onToggleRightRail={() => setShowRightRail((prev) => !prev)}
+        onShowParticipantsDrawer={() => setShowParticipantsDrawer((prev) => !prev)}
+        onReclaimPointer={() => void reclaimPointer()}
+        onPassPointer={(uid, uname) => void passPointer(uid, uname)}
+        onAllowGuestMic={(uid, uname) => void toggleGuestMic(uid, uname)}
+        copied={copied}
+        onCopyLink={() => void handleCopyLink()}
+        onShareLink={() => void handleShareLink()}
+      />
 
-        <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
-          <span className="hidden max-w-xs truncate rounded-full bg-dark-1 px-3 py-1 font-mono text-xs text-slate-400 lg:inline">
-            {link}
-          </span>
-          <button
-            type="button"
-            onClick={() => void handleCopyLink()}
-            className="inline-flex items-center gap-1 rounded-full bg-sky-400/15 px-2.5 py-1.5 text-xs font-semibold text-sky-300 transition hover:bg-sky-400/25"
-          >
-            {copied ? (
-              <>
-                <Check size={13} className="text-emerald-300" />
-                <span>Copied</span>
-              </>
-            ) : (
-              <>
-                <Copy size={13} />
-                <span>Copy</span>
-              </>
-            )}
-          </button>
-          <button
-            type="button"
-            onClick={() => void handleShareLink()}
-            className="inline-flex items-center gap-1 rounded-full bg-dark-1 px-2.5 py-1.5 text-xs font-semibold text-slate-200 transition hover:bg-dark-3"
-          >
-            <Share2 size={13} />
-            <span className="hidden xs:inline sm:inline">Share</span>
-          </button>
-          {(isMeetingHost || isNonHostRoomAdmin) && call && (
-            <button
-              type="button"
-              onClick={async () => {
-                isEndingLocallyRef.current = true;
-                hasExitedRef.current = true;
-                if (isMeetingHost) {
-                  await onHostEndForEveryone("Meeting ended for everyone");
-                  return;
-                }
-                const ok = await endMeeting(call.id);
-                if (ok) {
-                  await call.endCall().catch(() => undefined);
-                  setOnLeave(true);
-                  toast({ title: "Meeting ended for everyone" });
-                } else {
-                  hasExitedRef.current = false;
-                }
-              }}
-              className="inline-flex items-center gap-1 rounded-full bg-red-600/90 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-red-600 md:hidden"
-            >
-              End All
-            </button>
-          )}
-        </div>
-      </header>
-
-      {/* Main Video Stage */}
-      <div className="relative flex min-h-0 flex-1 items-center justify-center px-2.5 py-1.5 sm:px-5 sm:py-2">
-        {isMobileViewport ? (
-          <div className="size-full">
-            <MobileCallGrid onShareLink={() => void handleShareLink()} />
-          </div>
+      {/* Adaptive Studio Stage: Board Studio | 50/50 Split | Cinema Grid */}
+      <div className="relative flex min-h-0 flex-1 flex-col gap-2.5 p-2 sm:p-3 md:flex-row">
+        {stageLayout === "grid" ? (
+          <CinemaGrid
+            pointerHolderId={pointerHolderId}
+            allowedMicUserIds={floorState.allowedMicUserIds}
+            openFloor={floorState.openFloor}
+            handRaiseQueue={floorState.handRaiseQueue}
+            canManageFloor={canManageFloor}
+            localUserId={localUserId}
+            boardElementCount={elements.length}
+            onOpenBoardStudio={() => setStageLayout("board")}
+            onPassPointer={(uid, uname) => void passPointer(uid, uname)}
+            onToggleGuestMic={(uid, uname) => void toggleGuestMic(uid, uname)}
+          />
         ) : (
           <>
-            <div className="flex size-full max-w-[1160px] items-center justify-center">
-              {renderDesktopCallLayout()}
-            </div>
+            {/* Smart Board Canvas Stage */}
             <div
-              className={cn("ml-3 hidden h-full max-h-[calc(100dvh-11rem)]", {
-                "show-block": showParticipants,
-              })}
+              className={cn(
+                "min-h-0 min-w-0",
+                stageLayout === "split"
+                  ? "flex-1 md:w-1/2"
+                  : isMobileViewport
+                  ? "flex-[1.65]"
+                  : "flex-1"
+              )}
             >
-              <CallParticipantsList onClose={() => setShowParticipants(false)} />
+              <SmartBoard
+                elements={elements}
+                remoteLasers={remoteLasers}
+                canEditBoard={isLocalPointerHolder}
+                pointerHolderName={pointerHolderName}
+                localUserId={localUserId}
+                localUserName={localUserName}
+                isSaving={isSaving}
+                liveScreenPlacement={floorState.liveScreenPlacement}
+                onUpdateLiveScreenPlacement={(p) => void updateLiveScreenPlacement(p)}
+                onAddElement={addElement}
+                onUpdateElement={updateElement}
+                onDeleteElement={deleteElement}
+                onUndo={undoLastElement}
+                onClearBoard={clearBoard}
+                onBroadcastLaser={broadcastLaserPoints}
+              />
             </div>
+
+            {/* Smart Participant Video Rail (Vertical right rail on desktop, horizontal strip on mobile, or 50% grid in Split mode) */}
+            {(stageLayout === "split" || showRightRail || isMobileViewport) && (
+              <div
+                className={cn(
+                  "min-h-0 shrink-0",
+                  stageLayout === "split"
+                    ? "flex-1 md:w-1/2"
+                    : isMobileViewport
+                    ? "h-36 w-full"
+                    : "w-72 lg:w-80"
+                )}
+              >
+                <ParticipantRail
+                  pointerHolderId={pointerHolderId}
+                  allowedMicUserIds={floorState.allowedMicUserIds}
+                  openFloor={floorState.openFloor}
+                  handRaiseQueue={floorState.handRaiseQueue}
+                  canManageFloor={canManageFloor}
+                  localUserId={localUserId}
+                  compactHorizontal={isMobileViewport && stageLayout === "board"}
+                  twoColumnGrid={stageLayout === "split"}
+                  onPassPointer={(uid, uname) => void passPointer(uid, uname)}
+                  onToggleGuestMic={(uid, uname) => void toggleGuestMic(uid, uname)}
+                  onToggleOpenFloor={() => void toggleOpenFloor()}
+                />
+              </div>
+            )}
           </>
         )}
       </div>
 
-      {/* Mobile Slide-Up Bottom Sheet for Participants */}
-      {isMobileViewport && showParticipants && (
-        <div className="fixed inset-0 z-50 flex flex-col justify-end bg-black/60 backdrop-blur-xs md:hidden">
+      {/* Mobile Slide-Up Drawer for Full Stream Participants List & Admin End-All */}
+      {showParticipantsDrawer && (
+        <div className="fixed inset-0 z-[70] flex flex-col justify-end bg-black/65 backdrop-blur-xs md:hidden">
           <button
             type="button"
             aria-label="Close participants drawer"
-            onClick={() => setShowParticipants(false)}
+            onClick={() => setShowParticipantsDrawer(false)}
             className="flex-1"
           />
-          <div className="flex h-[68dvh] w-full flex-col rounded-t-3xl border-t border-white/10 bg-[#15181d] p-4 shadow-2xl">
+          <div className="flex h-[70dvh] w-full flex-col rounded-t-3xl border-t border-white/10 bg-[#141820] p-4 shadow-2xl">
             <div className="mx-auto mb-2 h-1.5 w-10 rounded-full bg-white/20" />
             <div className="mb-2 flex items-center justify-between px-1">
               <span className="text-sm font-bold text-white">
                 Participants ({participants.length})
               </span>
-              <button
-                type="button"
-                onClick={() => setShowParticipants(false)}
-                aria-label="Close participants"
-                className="rounded-full bg-dark-3 p-1.5 text-slate-300 hover:text-white"
-              >
-                <X size={16} />
-              </button>
+              <div className="flex items-center gap-2">
+                {(isMeetingHost || isNonHostRoomAdmin) && call && (
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      isEndingLocallyRef.current = true;
+                      hasExitedRef.current = true;
+                      await flushToServer();
+                      if (isMeetingHost) {
+                        await onHostEndForEveryone("Meeting ended for everyone");
+                        return;
+                      }
+                      const ok = await endMeeting(call.id);
+                      if (ok) {
+                        await call.endCall().catch(() => undefined);
+                        setOnLeave(true);
+                        toast({ title: "Meeting ended for everyone" });
+                      } else {
+                        hasExitedRef.current = false;
+                      }
+                    }}
+                    className="rounded-full bg-red-600 px-3 py-1 text-xs font-bold text-white hover:bg-red-500"
+                  >
+                    End Meeting for All
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setShowParticipantsDrawer(false)}
+                  aria-label="Close participants"
+                  className="rounded-full bg-dark-3 p-1.5 text-slate-300 hover:text-white"
+                >
+                  <X size={16} />
+                </button>
+              </div>
             </div>
             <div className="min-h-0 flex-1 overflow-y-auto">
-              <CallParticipantsList onClose={() => setShowParticipants(false)} />
+              <CallParticipantsList onClose={() => setShowParticipantsDrawer(false)} />
             </div>
           </div>
         </div>
       )}
 
-      {/* Mobile Device Switcher Modal (#28) */}
-      <Dialog open={showMobileDeviceModal} onOpenChange={setShowMobileDeviceModal}>
+      {/* Audio & Video Device Switcher Modal (#28) */}
+      <Dialog open={showDeviceModal} onOpenChange={setShowDeviceModal}>
         <DialogContent className="border-white/10 bg-dark-1 text-white">
           <DialogHeader>
             <DialogTitle>Switch Audio &amp; Video Devices</DialogTitle>
             <DialogDescription className="text-slate-400">
-              Change your active camera, microphone, or speaker output without leaving the call.
+              Change your active camera, microphone, or speaker output without leaving the studio.
             </DialogDescription>
           </DialogHeader>
           <div className="flex justify-center py-4">
@@ -556,7 +651,11 @@ const MeetingRoom = ({
           <DialogHeader>
             <DialogTitle>Leave or end this meeting?</DialogTitle>
             <DialogDescription className="text-slate-400">
-              There {participants.length - 1 === 1 ? "is 1 other person" : `are ${participants.length - 1} other participants`} still in this call. You can leave while keeping the call open, or end the meeting for everyone.
+              There{" "}
+              {participants.length - 1 === 1
+                ? "is 1 other person"
+                : `are ${participants.length - 1} other participants`}{" "}
+              still in this call. Your Smart Board recording is saved either way.
             </DialogDescription>
           </DialogHeader>
           <DialogFooter className="flex-col gap-2 sm:flex-row sm:justify-end">
@@ -581,7 +680,7 @@ const MeetingRoom = ({
                 setShowHostLeaveDialog(false);
                 isEndingLocallyRef.current = true;
                 hasExitedRef.current = true;
-                await onHostEndForEveryone("Meeting ended for everyone.");
+                await handleHostEndWithBoardFlush("Meeting ended for everyone.");
               }}
               className="bg-red-600 font-semibold text-white hover:bg-red-700"
             >
@@ -591,115 +690,30 @@ const MeetingRoom = ({
         </DialogContent>
       </Dialog>
 
-      {/* Phone / Mobile Single-Row Floating Control Dock */}
-      <footer className="confo-mobile-dock shrink-0 px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-1.5 md:hidden">
-        <div className="mx-auto flex w-fit max-w-full items-center justify-center gap-2 rounded-full border border-white/10 bg-dark-1/95 px-3 py-2 shadow-2xl backdrop-blur-md">
-          <ToggleAudioPublishingButton />
-          <ToggleVideoPublishingButton />
-          <ReactionsButton />
-          {canRecordCall && <RecordCallButton />}
-
-          <button
-            type="button"
-            aria-label="Switch microphone, speaker, or camera"
-            title="Switch microphone, speaker, or camera"
-            onClick={() => setShowMobileDeviceModal(true)}
-            className="inline-flex size-11 items-center justify-center rounded-full bg-[#1e2228] text-white transition hover:bg-dark-4"
-          >
-            <Settings2 size={18} />
-          </button>
-
-          <button
-            type="button"
-            aria-label="Toggle participants list"
-            onClick={() => setShowParticipants((prev) => !prev)}
-            className={cn(
-              "relative inline-flex size-11 items-center justify-center rounded-full transition",
-              showParticipants
-                ? "bg-sky-400 text-dark-2"
-                : "bg-[#1e2228] text-white hover:bg-dark-4"
-            )}
-          >
-            <Users size={19} />
-            <span
-              className={cn(
-                "absolute -right-0.5 -top-0.5 flex size-4 items-center justify-center rounded-full text-[10px] font-bold",
-                showParticipants ? "bg-dark-2 text-sky-300" : "bg-sky-400 text-dark-2"
-              )}
-            >
-              {participants.length}
-            </span>
-          </button>
-
-          <button
-            type="button"
-            onClick={handleRequestLeave}
-            aria-label="Leave meeting"
-            title="Leave meeting"
-            className="inline-flex h-11 items-center justify-center gap-1.5 rounded-full bg-red-600 px-3.5 text-xs font-bold text-white shadow-md transition hover:bg-red-500"
-          >
-            <PhoneOff size={18} />
-          </button>
-        </div>
-      </footer>
-
-      {/* Desktop Controls Bar (role-gated recording + non-destructive Leave) */}
-      <footer className="hidden shrink-0 flex-wrap items-center justify-center gap-3 px-4 pb-3 pt-1 md:flex">
-        <div className="str-video__call-controls flex items-center gap-2.5">
-          <ToggleAudioPublishingButton />
-          <ToggleVideoPublishingButton />
-          <ScreenShareButton />
-          <ReactionsButton />
-          {canRecordCall && <RecordCallButton />}
-          <CancelCallButton onClick={handleRequestLeave} />
-        </div>
-
-        <DropdownMenu>
-          <div className="flex items-center">
-            <DropdownMenuTrigger
-              aria-label="Change call layout"
-              className="cursor-pointer rounded-2xl bg-[#19232d] px-4 py-2.5 hover:bg-[#4c535b]"
-            >
-              <LayoutList size={20} className="text-white" />
-            </DropdownMenuTrigger>
-          </div>
-          <DropdownMenuContent className="border-white/10 bg-dark-1 text-white">
-            {["Grid", "Speaker-Left", "Speaker-Right"].map((item, index) => (
-              <div key={item}>
-                <DropdownMenuItem
-                  className="cursor-pointer focus:bg-dark-4 focus:text-white"
-                  onClick={() => setLayout(item.toLowerCase() as CallLayoutType)}
-                >
-                  {item}
-                </DropdownMenuItem>
-                {index < 2 && <DropdownMenuSeparator className="border-white/10" />}
-              </div>
-            ))}
-          </DropdownMenuContent>
-        </DropdownMenu>
-
-        <button
-          type="button"
-          aria-label="Toggle participants list"
-          onClick={() => setShowParticipants((prev) => !prev)}
-          className={cn(
-            "cursor-pointer rounded-2xl px-4 py-2.5 transition",
-            showParticipants
-              ? "bg-sky-400 text-dark-2"
-              : "bg-[#19232d] text-white hover:bg-[#4c535b]"
-          )}
-        >
-          <Users size={20} />
-        </button>
-
-        <EndCallButton
-          roomId={roomId}
-          meetingRecord={meetingRecord}
-          onHostEndForEveryone={onHostEndForEveryone}
-          onleave={onleave}
-          setOnLeave={setOnLeave}
-        />
-      </footer>
+      {/* Custom Studio Bottom Control Dock */}
+      <StudioControlDock
+        roomId={roomId}
+        meetingRecord={meetingRecord}
+        onHostEndForEveryone={handleHostEndWithBoardFlush}
+        onleave={onleave}
+        setOnLeave={setOnLeave}
+        canRecordCall={canRecordCall}
+        isLocalPointerHolder={isLocalPointerHolder}
+        canLocalSpeak={canLocalSpeak}
+        canManageFloor={canManageFloor}
+        isMicMuted={isMicMuted}
+        isHandRaised={isHandRaised}
+        openFloor={floorState.openFloor}
+        stageLayout={stageLayout}
+        onChangeStageLayout={setStageLayout}
+        onToggleMic={() => void toggleLocalMicrophone()}
+        onToggleHandRaise={() => void toggleHandRaise()}
+        onToggleOpenFloor={() => void toggleOpenFloor()}
+        onMuteAllListeners={() => void muteAllListeners()}
+        onPassPointer={(uid, uname) => void passPointer(uid, uname)}
+        onOpenDeviceSettings={() => setShowDeviceModal(true)}
+        onRequestLeave={handleRequestLeave}
+      />
     </section>
   );
 };
